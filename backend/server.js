@@ -1235,7 +1235,86 @@ app.get("/api/admin/audit-logs", requireAuth("admin"), (request, response) => {
 
   response.json({ success: true, logs, actions });
 });
+// ---------- Admin: database backups ----------
+// Backup files hold all user data. backend/backups/ MUST be in .gitignore.
+const backupFolder = path.join(__dirname, "backups");
+fs.mkdirSync(backupFolder, { recursive: true });
 
+// Only accept our own file names (blocks paths like "../../.env").
+const BACKUP_NAME = /^pantunlingo-\d{8}-\d{6}\.db$/;
+
+function backupStamp() {
+  // Malaysia time (UTC+8), e.g. 20261129-143005
+  const iso = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
+  return iso.slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
+}
+
+function readBackupName(request, response) {
+  const name = String(request.params.name ?? "");
+  if (!BACKUP_NAME.test(name)) {
+    response.status(400).json({ success: false, message: "Invalid backup name." });
+    return null;
+  }
+  const filePath = path.join(backupFolder, name);
+  if (!fs.existsSync(filePath)) {
+    response.status(404).json({ success: false, message: "Backup not found." });
+    return null;
+  }
+  return { name, filePath };
+}
+
+function listBackups() {
+  return fs
+    .readdirSync(backupFolder)
+    .filter((name) => BACKUP_NAME.test(name))
+    .map((name) => {
+      const stat = fs.statSync(path.join(backupFolder, name));
+      return { name, size: stat.size, created_at: stat.mtime.toISOString() };
+    })
+    .sort((a, b) => b.name.localeCompare(a.name));
+}
+
+app.get("/api/admin/backups", requireAuth("admin"), (request, response) => {
+  response.json({ success: true, backups: listBackups() });
+});
+
+app.post("/api/admin/backups", requireAuth("admin"), async (request, response) => {
+  const name = `pantunlingo-${backupStamp()}.db`;
+  const filePath = path.join(backupFolder, name);
+
+  if (fs.existsSync(filePath)) {
+    return response.status(409).json({ success: false, message: "Please wait a second and try again." });
+  }
+
+  try {
+    // Safe online copy, works while the app is running.
+    await db.backup(filePath);
+    const size = fs.statSync(filePath).size;
+    logAction(request.user, "BACKUP_CREATE", `Created backup ${name} (${size} bytes)`);
+    response.status(201).json({ success: true, message: `Backup ${name} created.`, backups: listBackups() });
+  } catch (error) {
+    console.error("Backup failed:", error.message);
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    response.status(500).json({ success: false, message: "Backup failed. Check the backend console." });
+  }
+});
+
+app.get("/api/admin/backups/:name/download", requireAuth("admin"), (request, response) => {
+  const backup = readBackupName(request, response);
+  if (!backup) return;
+
+  logAction(request.user, "BACKUP_DOWNLOAD", `Downloaded backup ${backup.name}`);
+  response.download(backup.filePath, backup.name);
+});
+
+app.delete("/api/admin/backups/:name", requireAuth("admin"), (request, response) => {
+  const backup = readBackupName(request, response);
+  if (!backup) return;
+
+  fs.unlinkSync(backup.filePath);
+  logAction(request.user, "BACKUP_DELETE", `Deleted backup ${backup.name}`);
+  response.json({ success: true, message: `Backup ${backup.name} deleted.`, backups: listBackups() });
+});
 app.listen(PORT, () => {
   console.log(`PantunLingo backend running at http://localhost:${PORT}`);
   console.log(`Database file: ${databasePath}`);

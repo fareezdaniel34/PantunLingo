@@ -19,6 +19,7 @@ import LecturerActivities from "./pages/LecturerActivities";
 import AdminDashboard from "./pages/AdminDashboard";
 import AdminUsers from "./pages/AdminUsers";
 import AdminAuditLogs from "./pages/AdminAuditLogs";
+import AdminBackups from "./pages/AdminBackups";
 function App() {
   return (
     <Routes>
@@ -47,6 +48,7 @@ function App() {
         <Route path="/admin" element={<AdminDashboard />} />
         <Route path="/admin/users" element={<AdminUsers />} />
         <Route path="/admin/audit-logs" element={<AdminAuditLogs />} />
+        <Route path="/admin/backups" element={<AdminBackups />} />
       </Route>
 
       {/* Unknown URL goes back to login */}

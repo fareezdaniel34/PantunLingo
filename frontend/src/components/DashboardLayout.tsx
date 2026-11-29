@@ -37,7 +37,7 @@ const adminMenu: MenuItem[] = [
   { label: "Dashboard", to: "/admin" },
   { label: "Users", to: "/admin/users" },
   { label: "Audit Logs", to: "/admin/audit-logs" },
-  { label: "Backups" },
+{ label: "Backups", to: "/admin/backups" },
 ];
 
 function DashboardLayout({
