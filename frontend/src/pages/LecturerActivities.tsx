@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import { Link } from "react-router";
 import DashboardLayout from "../components/DashboardLayout";
 import { apiFetch, getUser } from "../auth";
@@ -21,6 +21,23 @@ type Activity = {
 
 type ClassOption = { id: number; name: string; student_count: number };
 
+type ActivityStudent = {
+  id: number;
+  full_name: string;
+  email: string;
+  is_active: number;
+  class_name: string;
+  pantun_id: number | null;
+  pantun_title: string | null;
+  status: "draft" | "submitted" | "reviewed" | null;
+  score: number | null;
+  submitted_at: string | null;
+  is_late: number;
+};
+
+type StudentFilter = "all" | "not" | "awaiting" | "reviewed";
+type StatusFilter = "all" | "ongoing" | "due" | "closed";
+
 type Form = { title: string; theme: string; instructions: string; dueDate: string; classIds: number[] };
 
 const emptyForm: Form = { title: "", theme: "", instructions: "", dueDate: "", classIds: [] };
@@ -31,6 +48,17 @@ function formatDue(value: string | null) {
     day: "2-digit",
     month: "short",
     year: "numeric",
+  });
+}
+
+// SQLite time is UTC without "Z".
+function formatDateTime(value: string | null) {
+  if (!value) return "";
+  return new Date(value.replace(" ", "T") + "Z").toLocaleString("en-MY", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
   });
 }
 
@@ -51,6 +79,44 @@ function parseClassIds(value: string | null) {
     .filter((id) => Number.isInteger(id) && id > 0);
 }
 
+// Ongoing = open and not past due. Past due = open but due date passed. Closed = closed by lecturer.
+function activityStatus(activity: Activity): Exclude<StatusFilter, "all"> {
+  if (!activity.is_open) return "closed";
+  return isOverdue(activity.due_date) ? "due" : "ongoing";
+}
+
+function matchesFilter(student: ActivityStudent, filter: StudentFilter) {
+  if (filter === "not") return student.status === null || student.status === "draft";
+  if (filter === "awaiting") return student.status === "submitted";
+  if (filter === "reviewed") return student.status === "reviewed";
+  return true;
+}
+
+function StatusPill({ student }: { student: ActivityStudent }) {
+  if (student.status === "reviewed") {
+    return (
+      <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-700">
+        Reviewed · {student.score}/100
+      </span>
+    );
+  }
+  if (student.status === "submitted") {
+    return (
+      <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-700">
+        Submitted · Awaiting review
+      </span>
+    );
+  }
+  if (student.status === "draft") {
+    return (
+      <span className="rounded-full bg-sky-100 px-3 py-1 text-xs font-bold text-sky-700">
+        Writing · not submitted
+      </span>
+    );
+  }
+  return <span className="rounded-full bg-slate-200 px-3 py-1 text-xs font-bold text-slate-600">Not submitted</span>;
+}
+
 function LecturerActivities() {
   const me = getUser();
   const [activities, setActivities] = useState<Activity[]>([]);
@@ -59,6 +125,10 @@ function LecturerActivities() {
   const [errorMessage, setErrorMessage] = useState("");
   const [notice, setNotice] = useState("");
 
+  // Page filters
+  const [classFilter, setClassFilter] = useState<number | "all">("all");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [form, setForm] = useState<Form>(emptyForm);
@@ -66,6 +136,12 @@ function LecturerActivities() {
   const [isSaving, setIsSaving] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<Activity | null>(null);
+
+  // Student progress modal
+  const [viewActivity, setViewActivity] = useState<Activity | null>(null);
+  const [students, setStudents] = useState<ActivityStudent[]>([]);
+  const [isLoadingStudents, setIsLoadingStudents] = useState(false);
+  const [studentFilter, setStudentFilter] = useState<StudentFilter>("all");
 
   async function loadAll() {
     try {
@@ -100,9 +176,38 @@ function LecturerActivities() {
     setTimeout(() => setNotice(""), 3000);
   }
 
+  async function openStudents(activity: Activity) {
+    setViewActivity(activity);
+    setStudents([]);
+    setStudentFilter("all");
+    setIsLoadingStudents(true);
+
+    try {
+      const response = await apiFetch(`/api/lecturer/activities/${activity.id}/students`);
+      const data = await response.json();
+
+      if (response.ok && data.success) {
+        setStudents(data.students);
+      } else {
+        setErrorMessage(data.message || "Unable to load students.");
+        setViewActivity(null);
+      }
+    } catch {
+      setErrorMessage("Unable to connect to the backend.");
+      setViewActivity(null);
+    } finally {
+      setIsLoadingStudents(false);
+    }
+  }
+
+  // Buttons inside the card should not open the student list.
+  function stop(event: MouseEvent, action: () => void) {
+    event.stopPropagation();
+    action();
+  }
+
   function openCreate() {
     setEditId(null);
-    // One class only: tick it automatically.
     setForm({ ...emptyForm, classIds: classes.length === 1 ? [classes[0].id] : [] });
     setFormError("");
     setShowForm(true);
@@ -200,6 +305,43 @@ function LecturerActivities() {
     }
   }
 
+  // ----- Page filters -----
+  const byClass = activities.filter(
+    (activity) => classFilter === "all" || parseClassIds(activity.class_ids).includes(classFilter),
+  );
+  const statusCounts = {
+    all: byClass.length,
+    ongoing: byClass.filter((a) => activityStatus(a) === "ongoing").length,
+    due: byClass.filter((a) => activityStatus(a) === "due").length,
+    closed: byClass.filter((a) => activityStatus(a) === "closed").length,
+  };
+  const visibleActivities = byClass.filter(
+    (activity) => statusFilter === "all" || activityStatus(activity) === statusFilter,
+  );
+
+  const statusTabs: { key: StatusFilter; label: string }[] = [
+    { key: "all", label: "All" },
+    { key: "ongoing", label: "Ongoing" },
+    { key: "due", label: "Past due" },
+    { key: "closed", label: "Closed" },
+  ];
+
+  // ----- Student modal filters -----
+  const counts = {
+    all: students.length,
+    not: students.filter((s) => matchesFilter(s, "not")).length,
+    awaiting: students.filter((s) => matchesFilter(s, "awaiting")).length,
+    reviewed: students.filter((s) => matchesFilter(s, "reviewed")).length,
+  };
+  const filteredStudents = students.filter((s) => matchesFilter(s, studentFilter));
+
+  const filterTabs: { key: StudentFilter; label: string }[] = [
+    { key: "all", label: "All" },
+    { key: "not", label: "Not submitted" },
+    { key: "awaiting", label: "Awaiting review" },
+    { key: "reviewed", label: "Reviewed" },
+  ];
+
   return (
     <DashboardLayout
       role="Lecturer"
@@ -225,9 +367,10 @@ function LecturerActivities() {
         </div>
       )}
 
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-slate-500">
-          {activities.length} activit{activities.length === 1 ? "y" : "ies"}
+          Showing {visibleActivities.length} of {activities.length} activit{activities.length === 1 ? "y" : "ies"} ·
+          click a card to see who has submitted
         </p>
         <button
           onClick={openCreate}
@@ -238,6 +381,58 @@ function LecturerActivities() {
         </button>
       </div>
 
+      {activities.length > 0 && (
+        <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl bg-white p-4 shadow-sm">
+          <label className="text-sm font-semibold text-slate-700">Class</label>
+          <select
+            value={classFilter}
+            onChange={(event) =>
+              setClassFilter(event.target.value === "all" ? "all" : Number(event.target.value))
+            }
+            className="rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-violet-500"
+          >
+            <option value="all">All classes</option>
+            {classes.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+
+          <div className="mx-1 hidden h-6 w-px bg-slate-200 sm:block" />
+
+          <div className="flex flex-wrap gap-2">
+            {statusTabs.map((tab) => (
+              <button
+                key={tab.key}
+                onClick={() => setStatusFilter(tab.key)}
+                className={`rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                  statusFilter === tab.key
+                    ? tab.key === "due"
+                      ? "bg-red-500 text-white"
+                      : "bg-violet-600 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                {tab.label} ({statusCounts[tab.key]})
+              </button>
+            ))}
+          </div>
+
+          {(classFilter !== "all" || statusFilter !== "all") && (
+            <button
+              onClick={() => {
+                setClassFilter("all");
+                setStatusFilter("all");
+              }}
+              className="ml-auto text-xs font-semibold text-violet-700 hover:underline"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      )}
+
       {isLoading ? (
         <p className="text-slate-500">Loading…</p>
       ) : activities.length === 0 ? (
@@ -245,18 +440,26 @@ function LecturerActivities() {
           <p className="text-lg font-bold text-slate-900">No activities yet</p>
           <p className="mt-2 text-slate-500">Create the first pantun task for your students.</p>
         </div>
+      ) : visibleActivities.length === 0 ? (
+        <div className="rounded-2xl bg-white p-10 text-center shadow-sm">
+          <p className="text-lg font-bold text-slate-900">No activities match these filters</p>
+          <p className="mt-2 text-slate-500">Try another class or status.</p>
+        </div>
       ) : (
         <div className="grid gap-5 lg:grid-cols-2">
-          {activities.map((activity) => {
+          {visibleActivities.map((activity) => {
             const submitted = (activity.awaiting ?? 0) + (activity.reviewed ?? 0);
             const target = activity.target_students ?? 0;
             const percent = target ? Math.round((submitted / target) * 100) : 0;
-            const overdue = activity.is_open === 1 && isOverdue(activity.due_date);
+            const status = activityStatus(activity);
 
             return (
               <article
                 key={activity.id}
-                className={`flex flex-col rounded-2xl bg-white p-6 shadow-sm ${activity.is_open ? "" : "opacity-70"}`}
+                onClick={() => openStudents(activity)}
+                className={`flex cursor-pointer flex-col rounded-2xl bg-white p-6 shadow-sm ring-violet-300 transition hover:shadow-md hover:ring-2 ${
+                  activity.is_open ? "" : "opacity-70"
+                }`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -265,10 +468,14 @@ function LecturerActivities() {
                   </div>
                   <span
                     className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${
-                      activity.is_open ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"
+                      status === "ongoing"
+                        ? "bg-emerald-100 text-emerald-700"
+                        : status === "due"
+                          ? "bg-red-100 text-red-700"
+                          : "bg-slate-200 text-slate-600"
                     }`}
                   >
-                    {activity.is_open ? "Open" : "Closed"}
+                    {status === "ongoing" ? "Ongoing" : status === "due" ? "Past due" : "Closed"}
                   </span>
                 </div>
 
@@ -290,9 +497,8 @@ function LecturerActivities() {
                   <p className="mt-3 whitespace-pre-line text-sm leading-6 text-slate-600">{activity.instructions}</p>
                 )}
 
-                <p className={`mt-3 text-sm font-semibold ${overdue ? "text-red-600" : "text-slate-500"}`}>
+                <p className={`mt-3 text-sm font-semibold ${status === "due" ? "text-red-600" : "text-slate-500"}`}>
                   Due: {formatDue(activity.due_date)}
-                  {overdue && " (past due)"}
                 </p>
 
                 <div className="mt-4">
@@ -322,33 +528,128 @@ function LecturerActivities() {
                   </div>
                 </div>
 
-                <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
-                  <button
-                    onClick={() => openEdit(activity)}
-                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    onClick={() => toggleOpen(activity)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold text-white ${
-                      activity.is_open ? "bg-amber-500 hover:bg-amber-600" : "bg-emerald-600 hover:bg-emerald-700"
-                    }`}
-                  >
-                    {activity.is_open ? "Close" : "Reopen"}
-                  </button>
-                  {activity.total_pantun === 0 && (
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
+                  <span className="text-xs font-semibold text-violet-700">View students →</span>
+                  <div className="flex flex-wrap gap-2">
                     <button
-                      onClick={() => setDeleteTarget(activity)}
-                      className="rounded-lg bg-red-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-600"
+                      onClick={(event) => stop(event, () => openEdit(activity))}
+                      className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
-                      Delete
+                      Edit
                     </button>
-                  )}
+                    <button
+                      onClick={(event) => stop(event, () => toggleOpen(activity))}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold text-white ${
+                        activity.is_open ? "bg-amber-500 hover:bg-amber-600" : "bg-emerald-600 hover:bg-emerald-700"
+                      }`}
+                    >
+                      {activity.is_open ? "Close" : "Reopen"}
+                    </button>
+                    {activity.total_pantun === 0 && (
+                      <button
+                        onClick={(event) => stop(event, () => setDeleteTarget(activity))}
+                        className="rounded-lg bg-red-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-600"
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
                 </div>
               </article>
             );
           })}
+        </div>
+      )}
+
+      {viewActivity && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          onClick={() => setViewActivity(null)}
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.18em] text-violet-700">{viewActivity.theme}</p>
+                <h2 className="text-xl font-bold text-slate-900">{viewActivity.title}</h2>
+                <p className="text-sm text-slate-500">
+                  {viewActivity.class_names ?? "No class"} · Due {formatDue(viewActivity.due_date)}
+                </p>
+              </div>
+              <button
+                onClick={() => setViewActivity(null)}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="mb-4 flex flex-wrap gap-2">
+              {filterTabs.map((tab) => (
+                <button
+                  key={tab.key}
+                  onClick={() => setStudentFilter(tab.key)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                    studentFilter === tab.key
+                      ? "bg-violet-600 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {tab.label} ({counts[tab.key]})
+                </button>
+              ))}
+            </div>
+
+            <div className="overflow-y-auto">
+              {isLoadingStudents ? (
+                <p className="py-8 text-center text-slate-500">Loading…</p>
+              ) : students.length === 0 ? (
+                <p className="py-8 text-center text-slate-500">No students in the assigned classes yet.</p>
+              ) : filteredStudents.length === 0 ? (
+                <p className="py-8 text-center text-slate-500">No students in this filter.</p>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {filteredStudents.map((student) => (
+                    <li key={student.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900">
+                          {student.full_name}
+                          {student.is_active === 0 && (
+                            <span className="ml-2 rounded-full bg-slate-200 px-2 py-0.5 text-xs text-slate-600">
+                              Inactive
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {student.class_name} · {student.email}
+                        </p>
+                        {student.submitted_at && (
+                          <p className="text-xs text-slate-400">
+                            Submitted {formatDateTime(student.submitted_at)}
+                            {student.is_late === 1 && <span className="font-bold text-red-600"> · Late</span>}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <StatusPill student={student} />
+                        {student.status === "submitted" && (
+                          <Link
+                            to="/lecturer/review"
+                            className="rounded-lg bg-violet-600 px-3 py-1 text-xs font-bold text-white hover:bg-violet-700"
+                          >
+                            Review
+                          </Link>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

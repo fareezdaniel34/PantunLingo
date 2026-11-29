@@ -1111,7 +1111,35 @@ app.delete("/api/lecturer/activities/:activityId", requireAuth("lecturer"), (req
   logAction(request.user, "ACTIVITY_DELETE", `Deleted activity "${activity.title}" (#${activityId})`);
   response.json({ success: true, message: `Activity "${activity.title}" deleted.` });
 });
+// Who has / hasn't submitted for one activity (students in the assigned classes).
+app.get("/api/lecturer/activities/:activityId/students", requireAuth("lecturer"), (request, response) => {
+  const activityId = parseId(request.params.activityId);
+  if (!activityId || !ownActivity(activityId, request.user.id)) {
+    return response.status(404).json({ success: false, message: "Activity not found." });
+  }
 
+  const students = db
+    .prepare(`
+      SELECT u.id, u.full_name, u.email, u.is_active, c.name AS class_name,
+             p.id AS pantun_id, p.title AS pantun_title, p.status, p.score, p.submitted_at,
+             ${LATE_SQL} AS is_late
+      FROM users u
+      JOIN classes c ON c.id = u.class_id
+      JOIN activity_classes ac ON ac.class_id = u.class_id AND ac.activity_id = ?
+      JOIN activities a ON a.id = ac.activity_id
+      LEFT JOIN pantun_drafts p ON p.student_id = u.id AND p.activity_id = a.id
+      WHERE u.role = 'student'
+      ORDER BY CASE COALESCE(p.status, 'none')
+                 WHEN 'submitted' THEN 0
+                 WHEN 'none' THEN 1
+                 WHEN 'draft' THEN 2
+                 ELSE 3 END,
+               c.name, u.full_name
+    `)
+    .all(activityId);
+
+  response.json({ success: true, activity: activityRow(activityId), students });
+});
 // ---------- Lecturer: students ----------
 // Only students in this lecturer's classes.
 app.get("/api/lecturer/students", requireAuth("lecturer"), (request, response) => {
