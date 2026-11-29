@@ -59,15 +59,12 @@ function addColumnIfMissing(table, column, definition) {
 
   if (!columns.includes(column)) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-    // users.is_active: 1 = active, 0 = deactivated
-const userColumns = db.prepare("PRAGMA table_info(users)").all();
-if (!userColumns.some((column) => column.name === "is_active")) {
-  db.exec("ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1");
-}
+    console.log(`Added column ${table}.${column}`);
   }
 }
 
 addColumnIfMissing("users", "password_hash", "TEXT");
+addColumnIfMissing("users", "is_active", "INTEGER NOT NULL DEFAULT 1"); // 1 = active, 0 = deactivated
 addColumnIfMissing("pantun_drafts", "feedback", "TEXT");
 addColumnIfMissing("pantun_drafts", "score", "INTEGER");
 addColumnIfMissing("pantun_drafts", "submitted_at", "TEXT");
@@ -85,15 +82,16 @@ for (const user of demoUsers) {
     .prepare("SELECT id, password_hash FROM users WHERE email = ?")
     .get(user.email);
 
-  const hash = bcrypt.hashSync(user.password, 10);
-
   if (!existing) {
     db.prepare(
       "INSERT INTO users (full_name, email, role, password_hash) VALUES (?, ?, ?, ?)",
-    ).run(user.fullName, user.email, user.role, hash);
+    ).run(user.fullName, user.email, user.role, bcrypt.hashSync(user.password, 10));
     console.log(`Demo ${user.role} account created.`);
   } else if (!existing.password_hash) {
-    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, existing.id);
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(
+      bcrypt.hashSync(user.password, 10),
+      existing.id,
+    );
     console.log(`Password set for demo ${user.role}.`);
   }
 }
@@ -121,11 +119,19 @@ function requireAuth(...allowedRoles) {
     try {
       const payload = jwt.verify(token, JWT_SECRET);
       const user = db
-        .prepare("SELECT id, full_name, email, role FROM users WHERE id = ?")
+        .prepare("SELECT id, full_name, email, role, is_active FROM users WHERE id = ?")
         .get(Number(payload.sub));
 
       if (!user) {
         return response.status(401).json({ success: false, message: "Account not found." });
+      }
+
+      // Kick out users who were deactivated after they logged in.
+      if (user.is_active === 0) {
+        return response.status(401).json({
+          success: false,
+          message: "This account has been deactivated.",
+        });
       }
 
       if (allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
@@ -189,12 +195,14 @@ app.post("/api/auth/login", (request, response) => {
       message: "Incorrect email or password.",
     });
   }
+
   if (user.is_active === 0) {
     return response.status(403).json({
       success: false,
       message: "This account has been deactivated. Please contact the administrator.",
     });
   }
+
   const token = jwt.sign({ sub: String(user.id), role: user.role }, JWT_SECRET, {
     expiresIn: "8h",
   });
@@ -214,7 +222,7 @@ app.get("/api/drafts/mine", requireAuth("student"), (request, response) => {
       SELECT id, title, line_1, line_2, line_3, line_4, rhyme_pattern,
              status, created_at, updated_at
       FROM pantun_drafts
-      WHERE student_id = ?
+      WHERE student_id = ? AND status = 'draft'
       ORDER BY updated_at DESC, id DESC
     `)
     .all(request.user.id);
@@ -481,6 +489,7 @@ app.patch("/api/submissions/:draftId/review", requireAuth("lecturer"), (request,
     submission: reviewed,
   });
 });
+
 // ---------- Dashboards ----------
 app.get("/api/student/stats", requireAuth("student"), (request, response) => {
   const studentId = request.user.id;
@@ -568,16 +577,11 @@ app.get("/api/lecturer/stats", requireAuth("lecturer"), (request, response) => {
     awaitingList,
   });
 });
-// ---------- Migration: users.is_active ----------
-// 1 = active, 0 = deactivated
-const userColumns = db.prepare("PRAGMA table_info(users)").all();
-if (!userColumns.some((column) => column.name === "is_active")) {
-  db.exec("ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1");
-  console.log("Added column users.is_active");
-}
+
 // ---------- Admin: user management ----------
 const ROLES = ["student", "lecturer", "admin"];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIN_PASSWORD = 6;
 
 function adminUserRow(userId) {
   return db
@@ -591,8 +595,8 @@ function adminUserRow(userId) {
 }
 
 function readUserId(request, response) {
-  const userId = Number(request.params.userId);
-  if (!Number.isInteger(userId) || userId <= 0) {
+  const userId = parseId(request.params.userId);
+  if (!userId) {
     response.status(400).json({ success: false, message: "Invalid user ID." });
     return null;
   }
@@ -663,19 +667,19 @@ app.post("/api/admin/users", requireAuth("admin"), (request, response) => {
   if (!ROLES.includes(role)) {
     return response.status(400).json({ success: false, message: "Invalid role." });
   }
-  if (password.length < 8) {
-    return response.status(400).json({ success: false, message: "Password must be at least 8 characters." });
+  if (password.length < MIN_PASSWORD) {
+    return response.status(400).json({
+      success: false,
+      message: `Password must be at least ${MIN_PASSWORD} characters.`,
+    });
   }
-
-  const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(email);
-  if (existing) {
+  if (db.prepare("SELECT id FROM users WHERE email = ?").get(email)) {
     return response.status(409).json({ success: false, message: "This email is already registered." });
   }
 
-  const passwordHash = bcrypt.hashSync(password, 10);
   const result = db
     .prepare("INSERT INTO users (full_name, email, role, password_hash, is_active) VALUES (?, ?, ?, ?, 1)")
-    .run(fullName, email, role, passwordHash);
+    .run(fullName, email, role, bcrypt.hashSync(password, 10));
 
   response.status(201).json({
     success: true,
@@ -684,40 +688,70 @@ app.post("/api/admin/users", requireAuth("admin"), (request, response) => {
   });
 });
 
+// Edit name, email, role. Password is optional (blank = keep current).
 app.put("/api/admin/users/:userId", requireAuth("admin"), (request, response) => {
   const userId = readUserId(request, response);
   if (userId === null) return;
 
-  const target = adminUserRow(userId);
-  if (!target) {
+  if (!adminUserRow(userId)) {
     return response.status(404).json({ success: false, message: "User not found." });
   }
 
   const fullName = String(request.body.fullName ?? "").trim();
+  const email = String(request.body.email ?? "").trim().toLowerCase();
   const role = String(request.body.role ?? "");
+  const password = String(request.body.password ?? "");
 
-  if (!fullName) {
-    return response.status(400).json({ success: false, message: "Name is required." });
+  if (!fullName || !email) {
+    return response.status(400).json({ success: false, message: "Name and email are required." });
+  }
+  if (!EMAIL_PATTERN.test(email)) {
+    return response.status(400).json({ success: false, message: "Please enter a valid email." });
   }
   if (!ROLES.includes(role)) {
     return response.status(400).json({ success: false, message: "Invalid role." });
   }
-  if (userId === Number(request.user.id) && role !== "admin") {
+  if (userId === request.user.id && role !== "admin") {
     return response.status(400).json({ success: false, message: "You cannot remove your own admin role." });
   }
+  if (db.prepare("SELECT id FROM users WHERE email = ? AND id != ?").get(email, userId)) {
+    return response.status(409).json({ success: false, message: "Email is used by another user." });
+  }
+  if (password && password.length < MIN_PASSWORD) {
+    return response.status(400).json({
+      success: false,
+      message: `Password must be at least ${MIN_PASSWORD} characters.`,
+    });
+  }
 
-  db.prepare("UPDATE users SET full_name = ?, role = ? WHERE id = ?").run(fullName, role, userId);
+  db.prepare("UPDATE users SET full_name = ?, email = ?, role = ? WHERE id = ?").run(
+    fullName,
+    email,
+    role,
+    userId,
+  );
+
+  if (password) {
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(
+      bcrypt.hashSync(password, 10),
+      userId,
+    );
+  }
 
   response.json({ success: true, message: "User updated.", user: adminUserRow(userId) });
 });
 
+// Reset password only.
 app.patch("/api/admin/users/:userId/password", requireAuth("admin"), (request, response) => {
   const userId = readUserId(request, response);
   if (userId === null) return;
 
   const password = String(request.body.password ?? "");
-  if (password.length < 8) {
-    return response.status(400).json({ success: false, message: "Password must be at least 8 characters." });
+  if (password.length < MIN_PASSWORD) {
+    return response.status(400).json({
+      success: false,
+      message: `Password must be at least ${MIN_PASSWORD} characters.`,
+    });
   }
 
   const result = db
@@ -731,27 +765,55 @@ app.patch("/api/admin/users/:userId/password", requireAuth("admin"), (request, r
   response.json({ success: true, message: "Password has been reset." });
 });
 
+// Activate / deactivate. Send { isActive: true/false }, or no body to toggle.
 app.patch("/api/admin/users/:userId/status", requireAuth("admin"), (request, response) => {
   const userId = readUserId(request, response);
   if (userId === null) return;
 
-  const isActive = request.body.isActive ? 1 : 0;
-
-  if (userId === Number(request.user.id) && isActive === 0) {
-    return response.status(400).json({ success: false, message: "You cannot deactivate your own account." });
-  }
-
-  const result = db.prepare("UPDATE users SET is_active = ? WHERE id = ?").run(isActive, userId);
-  if (result.changes === 0) {
+  const existing = adminUserRow(userId);
+  if (!existing) {
     return response.status(404).json({ success: false, message: "User not found." });
   }
 
+  const requested = request.body?.isActive;
+  const nextActive = typeof requested === "boolean" ? (requested ? 1 : 0) : existing.is_active ? 0 : 1;
+
+  if (userId === request.user.id && nextActive === 0) {
+    return response.status(400).json({ success: false, message: "You cannot deactivate your own account." });
+  }
+
+  db.prepare("UPDATE users SET is_active = ? WHERE id = ?").run(nextActive, userId);
+
   response.json({
     success: true,
-    message: isActive ? "Account reactivated." : "Account deactivated.",
+    message: nextActive ? "Account activated." : "Account deactivated.",
     user: adminUserRow(userId),
   });
 });
+
+// Delete only users with no pantun records (otherwise deactivate).
+app.delete("/api/admin/users/:userId", requireAuth("admin"), (request, response) => {
+  const userId = readUserId(request, response);
+  if (userId === null) return;
+
+  const existing = adminUserRow(userId);
+  if (!existing) {
+    return response.status(404).json({ success: false, message: "User not found." });
+  }
+  if (userId === request.user.id) {
+    return response.status(400).json({ success: false, message: "You cannot delete your own account." });
+  }
+  if (existing.pantun_count > 0) {
+    return response.status(400).json({
+      success: false,
+      message: "This user has pantun records. Deactivate the account instead.",
+    });
+  }
+
+  db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+  response.json({ success: true, message: `${existing.full_name} deleted.` });
+});
+
 app.listen(PORT, () => {
   console.log(`PantunLingo backend running at http://localhost:${PORT}`);
   console.log(`Database file: ${databasePath}`);

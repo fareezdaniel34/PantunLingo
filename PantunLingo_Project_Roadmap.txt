@@ -1,13 +1,18 @@
 PANTUNLINGO PROJECT ROADMAP
 ===========================
-Last updated: 24 November 2026
+Last updated: 25 November 2026
 
 PROJECT GOAL
 ------------
-PantunLingo is a web-based learning system for creating, saving, reviewing, and managing Malay pantun. The system has three planned user roles:
+PantunLingo is a web-based learning system for creating, saving, reviewing, and managing Malay pantun. The system has three user roles:
 - Student
 - Lecturer
 - Administrator
+
+Tech stack:
+- Frontend: React + Vite + TypeScript + Tailwind CSS + React Router (localhost:5173)
+- Backend: Node.js + Express + better-sqlite3 (localhost:5000)
+- Security: bcryptjs password hashing + JWT (8-hour tokens), secret stored in backend/.env
 
 
 1. COMPLETED
@@ -17,318 +22,287 @@ A. FRONTEND FOUNDATION
 ----------------------
 [x] React/Vite frontend project created.
 [x] PantunLingo logo added.
-[x] Student dashboard interface created.
-[x] Student Write Pantun page created.
-[x] Student My Drafts page created.
 [x] Reusable DashboardLayout component created.
-[x] Student, Lecturer, and Administrator sidebar menu structures prepared.
+[x] Student, Lecturer, and Administrator sidebar menus.
 [x] Logout confirmation popup added.
 [x] Responsive mobile header added.
-[x] Desktop sidebar made fixed while the main page scrolls.
+[x] Desktop sidebar fixed while the main page scrolls.
 [x] Logout card stays at the bottom of the desktop sidebar.
-[x] Active sidebar page is highlighted in violet.
+[x] Active sidebar page highlighted in violet.
+[x] Sidebar shows the real logged-in user's name.
 
 B. PANTUN WRITING FEATURES
 --------------------------
-[x] Student can enter a pantun title.
-[x] Student can enter four pantun lines.
-[x] Basic rhyme pattern is shown and saved with the draft.
-[x] Form validation prevents saving when the title or any pantun line is empty.
-[x] Save button has a Saving state to prevent repeated clicks.
+[x] Student can enter a pantun title and four lines.
+[x] Rhyme labels A/B/C/D shown per line, with A-B-A-B check.
+[x] Rhyme pattern saved with the draft.
+[x] Validation prevents saving with an empty title or line.
+[x] Saving / Loading Draft button states.
+[x] Submitted and reviewed pantun open in read-only (locked, grey) mode.
 
 C. BACKEND FOUNDATION
 ---------------------
-[x] Separate Node.js/Express backend created outside the frontend folder.
-[x] CORS enabled so the React frontend can communicate with the backend.
-[x] SQLite database connected using better-sqlite3.
-[x] Database file is created automatically at:
-    backend/database/pantunlingo.db
-[x] users table created.
-[x] pantun_drafts table created.
-[x] Demo student account created for development:
-    student@pantunlingo.com
-[x] Backend health-check API created:
-    GET /api/health
+[x] Separate Node.js/Express backend.
+[x] CORS enabled.
+[x] SQLite database at backend/database/pantunlingo.db (auto-created).
+[x] users and pantun_drafts tables.
+[x] Safe column migrations (addColumnIfMissing) for:
+    users.password_hash, pantun_drafts.feedback, score, submitted_at, reviewed_at
+[x] Backend started with: npm start  (node --env-file=.env server.js)
+[x] Health check: GET /api/health
 
 D. DRAFT MANAGEMENT (CRUD)
 --------------------------
-[x] Create Draft:
-    POST /api/drafts
-[x] View Student Drafts:
-    GET /api/drafts/student/:studentId
-[x] View One Draft:
-    GET /api/drafts/:draftId
-[x] Update Existing Draft:
-    PUT /api/drafts/:draftId
-[x] Delete Draft:
-    DELETE /api/drafts/:draftId
-[x] My Drafts page loads saved data from SQLite.
-[x] Continue Editing loads a selected draft into the editor.
-[x] Updating a draft changes the existing database record instead of adding a new one.
-[x] Delete Draft confirmation popup added.
-[x] Deleted drafts disappear from the screen and database.
+[x] Create, view, update, delete drafts.
+[x] My Drafts page loads data from SQLite.
+[x] Continue Editing loads a draft into the editor (?draftId=).
+[x] Delete confirmation popup.
+[x] Submitted/reviewed pantun cannot be edited or deleted (checked in backend too).
 
-E. GITHUB SAFETY
+E. STUDENT SUBMISSION MODULE
+----------------------------
+[x] Submit Pantun button with confirmation popup.
+[x] Status flow: draft -> submitted -> reviewed.
+[x] submitted_at stored on submission.
+[x] Student Submissions page with score and lecturer feedback.
+[x] Status badges: draft (grey), submitted (amber), reviewed (green).
+
+F. LECTURER MODULE
+------------------
+[x] Review Submissions page with student name and email.
+[x] Filter tabs: Awaiting / Reviewed / All.
+[x] Review popup: score (0-100, whole number) + written feedback.
+[x] Edit Review for already-reviewed pantun.
+[x] reviewed_at stored on review.
+
+G. REAL AUTHENTICATION
+----------------------
+[x] Login page connected to backend (email + password).
+[x] Passwords hashed with bcrypt (no plain text in the database).
+[x] JWT login token, 8-hour expiry.
+[x] Role-based routes (ProtectedRoute) for student, lecturer, admin.
+[x] Wrong role is redirected to its own dashboard.
+[x] Student ID comes from the token, not from the request.
+[x] Students cannot see, edit or delete other students' pantun.
+[x] Expired/invalid token logs the user out automatically (apiFetch).
+[x] Logout clears the token and user data.
+[x] Unknown URLs redirect to the login page.
+
+H. DASHBOARDS
+-------------
+[x] Student dashboard with real stats: drafts, awaiting review, reviewed, average score.
+[x] Student dashboard: recent activity + latest lecturer feedback.
+[x] Lecturer dashboard with real stats: awaiting, reviewed, students, average score.
+[x] Lecturer dashboard: oldest submissions waiting for review.
+[x] Dashboard cards open filtered pages:
+    Drafts          -> /student/drafts?status=draft
+    Awaiting review -> /student/submissions?status=submitted
+    Reviewed        -> /student/submissions?status=reviewed
+[x] My Drafts: "Drafts only" / "Show all" filter.
+[x] Submissions: All / Awaiting review / Reviewed tabs.
+
+I. GITHUB SAFETY
 ----------------
-[x] .gitignore created.
-[x] node_modules folders are ignored.
-[x] SQLite database files are ignored.
-[x] .env files are ignored.
-[x] Backend source code and package files can be pushed safely.
+[x] .gitignore ignores node_modules, .env files, SQLite database files, logs, build output.
+[x] backend/.env.example committed as a placeholder (real .env never pushed).
+[x] Pushed: JWT login, submissions, lecturer review, role protection.
+[x] Pushed: dashboard stats and status filters.
 
 
 2. CURRENT DEVELOPMENT STATUS
 =============================
 
-The Student Draft Management module is working.
+The full Student -> Lecturer flow works with real login.
 
 Current working flow:
-1. Student opens Write Pantun.
-2. Student writes a title and four pantun lines.
-3. Student saves the pantun as a draft.
-4. Draft is stored in the SQLite database.
-5. Student opens My Drafts.
-6. Student can see saved drafts.
-7. Student can continue editing a draft.
-8. Student can update the same draft.
-9. Student can delete a draft after confirmation.
+1. User logs in with email and password.
+2. Student writes a pantun and saves it as a draft.
+3. Student edits, deletes or submits the draft.
+4. Lecturer sees the submission on the dashboard and Review Submissions page.
+5. Lecturer gives a score and feedback.
+6. Student sees the score and feedback on Submissions and the dashboard.
 
-Important current limitation:
-- The system currently uses a temporary development student ID: studentId = 1.
-- There is no real registration, login, password security, or user session yet.
-
-
-3. NEXT PRIORITY: STUDENT SUBMISSION MODULE
-============================================
-
-Goal: Allow students to submit completed pantun drafts for lecturer review.
-
-[ ] Add a Submit Draft / Submit Pantun button.
-[ ] Only allow submission when title and all four lines are complete.
-[ ] Change draft status from "draft" to "submitted".
-[ ] Store submission date and time in the database.
-[ ] Prevent editing after submission, or provide a Withdraw Submission option if required.
-[ ] Create Student Submissions page.
-[ ] Display submission status, for example:
-    - Draft
-    - Submitted
-    - Under Review
-    - Reviewed
-    - Needs Revision
-[ ] Add a confirmation popup before final submission.
-
-Suggested database fields to add later:
-- submitted_at
-- reviewed_at
-- feedback
-- score
+Current limitations:
+- Only 3 demo accounts exist (one student, one lecturer, one admin).
+- No way to create new users yet (no admin user management, no register page).
+- Admin pages (Users, Audit Logs, Backups) are placeholders.
+- Lecturer Activities and Students pages are placeholders ("Soon").
+- Demo passwords are simple and shown on the login page (development only).
 
 
-4. NEXT PRIORITY: LECTURER MODULE
-=================================
+3. NEXT PRIORITY: ADMINISTRATOR MODULE
+======================================
 
-Goal: Allow lecturers to review student pantun submissions.
+Goal: Let the administrator manage accounts so the system does not depend on demo users.
 
-[ ] Create Lecturer Dashboard page.
-[ ] Show summary cards:
-    - Total students
-    - Total submissions
-    - Pending reviews
-    - Reviewed submissions
-[ ] Create Review Submissions page.
-[ ] Fetch submitted pantun from the database.
-[ ] Show student name, title, four pantun lines, rhyme pattern, and submission date.
-[ ] Add lecturer feedback input.
-[ ] Add score or assessment result if required by the project.
-[ ] Add buttons such as:
-    - Mark as Reviewed
-    - Request Revision
-    - Save Feedback
-[ ] Update submission status after lecturer action.
+[ ] Admin dashboard with real stats (total students, lecturers, pantun, submissions).
+[ ] Users Management page: list all users with role and status.
+[ ] Add user (full name, email, role, temporary password).
+[ ] Edit user name / role.
+[ ] Reset a user's password.
+[ ] Deactivate / reactivate account (deactivated users cannot log in).
+[ ] Prevent the admin from deactivating their own account.
+[ ] Backend routes protected with requireAuth("admin").
+
+Suggested database change:
+- users.is_active (1 = active, 0 = deactivated)
 
 
-5. NEXT PRIORITY: REAL AUTHENTICATION
-=====================================
-
-Goal: Replace the temporary studentId = 1 with secure real users.
-
-[ ] Create Register page.
-[ ] Create Login page.
-[ ] Add password field to the users table.
-[ ] Hash passwords securely before storing them.
-[ ] Add role-based login for Student, Lecturer, and Administrator.
-[ ] Use a secure authentication method, such as JWT or server sessions.
-[ ] Store logged-in user information safely.
-[ ] Automatically use the logged-in user's ID when saving drafts.
-[ ] Prevent users from viewing, editing, or deleting another user's drafts.
-[ ] Update logout to clear the real login session/token.
-
-Important security rule:
-- Never store plain text passwords in the database.
-
-
-6. ADMINISTRATOR MODULE
+4. LECTURER EXTRA PAGES
 =======================
 
-Goal: Allow an administrator to manage accounts and system records.
-
-[ ] Create Administrator Dashboard page.
-[ ] Create Users Management page.
-[ ] View all students, lecturers, and administrators.
-[ ] Add user accounts.
-[ ] Edit user roles.
-[ ] Deactivate or delete accounts if required.
-[ ] Create Audit Logs page.
-[ ] Record important actions, for example:
-    - User login
-    - Draft deletion
-    - Submission
-    - Lecturer review
-[ ] Create Backups page or database backup process.
+[ ] Students page: list students with number of submissions and average score.
+[ ] Student detail view: all pantun from one student.
+[ ] Activities page: lecturer creates pantun tasks/themes with due dates.
+[ ] Students write pantun for a chosen activity.
+[ ] "Request revision" option (send pantun back to draft with feedback), if required.
 
 
-7. PANTUN INTELLIGENCE AND LEARNING FEATURES
+5. AUDIT LOGS AND BACKUPS
+=========================
+
+[ ] audit_logs table (user, action, target, time).
+[ ] Record: login, draft deletion, submission, lecturer review, admin user changes.
+[ ] Audit Logs page for admin (filter by user/action/date).
+[ ] Backups: download a copy of the database, or a manual backup process.
+
+
+6. PANTUN INTELLIGENCE AND LEARNING FEATURES
 =============================================
 
-Goal: Improve the educational value of PantunLingo.
-
-[ ] Improve rhyme detection beyond basic ending labels.
-[ ] Check the common A-B-A-B pantun rhyme structure.
-[ ] Give a gentle warning when rhyme structure does not match.
-[ ] Add syllable estimation per line.
-[ ] Add guidance for the usual pantun structure:
-    - Four lines
-    - Pembayang on lines 1 and 2
-    - Maksud on lines 3 and 4
-[ ] Add examples of good pantun.
-[ ] Add learning activities or exercises for students.
-[ ] Add teacher-created activities if required.
-[ ] Add feedback suggestions while writing.
+[x] Basic A-B-A-B rhyme check (final two letters).
+[ ] Better rhyme detection (final syllable instead of final two letters).
+[ ] Syllable estimation per line (usual 8-12 syllables).
+[ ] Pembayang (lines 1-2) and maksud (lines 3-4) guidance in the editor.
+[ ] Example pantun library.
+[ ] Learning activities/exercises.
+[ ] Feedback suggestions while writing.
 
 Note:
-These checks should be presented as learning assistance, not as a perfect automatic judgement of Malay poetry.
+These checks are learning assistance, not a perfect judgement of Malay poetry.
 
 
-8. DATABASE IMPROVEMENTS
+7. DATABASE IMPROVEMENTS
 ========================
 
-[ ] Add a submissions table, or extend pantun_drafts carefully.
-[ ] Add a lecturer feedback table if multiple feedback records are needed.
-[ ] Add activity table for lecturer-created tasks.
-[ ] Add audit_logs table.
-[ ] Add proper foreign-key enforcement in SQLite.
-[ ] Add database migration/version process.
-[ ] Add data backup and restore method.
-[ ] Add seed/demo data for project demonstration.
-
-Possible future tables:
-- users
-- pantun_drafts
-- submissions
-- feedback
-- activities
-- activity_submissions
-- audit_logs
+[x] Column migrations for new fields.
+[ ] users.is_active column.
+[ ] audit_logs table.
+[ ] activities table (+ link pantun to an activity).
+[ ] Turn on SQLite foreign-key enforcement (PRAGMA foreign_keys = ON).
+[ ] Seed/demo data for presentation (several students and pantun).
+[ ] Backup and restore method.
 
 
-9. QUALITY, TESTING, AND RESPONSIVENESS
+8. QUALITY, TESTING, AND RESPONSIVENESS
 ========================================
 
-[ ] Test frontend on phone, tablet, laptop, and desktop screen widths.
-[ ] Improve mobile sidebar/navigation experience.
-[ ] Test empty states, loading states, and backend error messages.
-[ ] Test saving, editing, deleting, and submitting many drafts.
-[ ] Test backend validation using invalid API requests.
-[ ] Test that one student cannot access another student's data after authentication is implemented.
-[ ] Test database persistence after restarting the backend.
-[ ] Add user-friendly 404 page for invalid routes.
-[ ] Add form accessibility improvements, labels, keyboard navigation, and focus states.
+[ ] Test on phone, tablet, laptop and desktop widths.
+[ ] Test empty, loading and error states on every page.
+[ ] Test invalid API requests (wrong role, no token, bad IDs, bad score).
+[ ] Test a student cannot open another student's draft by changing the URL.
+[ ] Test data persists after restarting the backend.
+[ ] Friendly 404 page (currently redirects to login).
+[ ] Accessibility: labels, keyboard navigation, focus states.
 
 
-10. DEPLOYMENT AND FINAL PROJECT PREPARATION
+9. DEPLOYMENT AND FINAL PROJECT PREPARATION
 ============================================
 
-[ ] Move configuration values into environment variables.
-[ ] Use a frontend environment variable for the backend API URL.
-[ ] Prepare production backend configuration.
-[ ] Choose a hosting/deployment method.
-[ ] Ensure the production database is persistent and backed up.
-[ ] Prepare screenshots for documentation.
-[ ] Prepare system architecture diagram.
-[ ] Prepare database ERD.
-[ ] Prepare use case diagram.
-[ ] Prepare test cases and test results.
-[ ] Prepare user manual.
-[ ] Prepare presentation/demo flow.
-[ ] Review GitHub repository before final submission.
-[ ] Ensure .env files, database files, passwords, and private keys are not pushed to GitHub.
+[x] JWT secret in environment variable (backend/.env).
+[ ] Frontend API URL from environment variable (VITE_API_URL) instead of hardcoded localhost:5000.
+[ ] Remove/change demo passwords and hide the demo box before a real demo.
+[ ] Choose hosting/deployment method.
+[ ] Persistent, backed-up production database.
+[ ] Screenshots for documentation.
+[ ] System architecture diagram, ERD, use case diagram.
+[ ] Test cases and results.
+[ ] User manual.
+[ ] Presentation/demo flow.
+[ ] Final GitHub review (README, no .env, no .db, no passwords).
 
 
-11. RECOMMENDED BUILD ORDER
-==========================
+10. RECOMMENDED BUILD ORDER
+===========================
 
-Phase 1: Complete Student Work Flow
-[ ] Submit pantun
-[ ] Student Submissions page
-[ ] Submission status display
-
-Phase 2: Lecturer Work Flow
-[ ] Lecturer dashboard
-[ ] Review submissions page
-[ ] Feedback and status updates
-
-Phase 3: Authentication
-[ ] Register/login
-[ ] Role-based access
-[ ] Real logged-in user ID
-
-Phase 4: Administrator Features
-[ ] User management
-[ ] Audit logs
-[ ] Backups
-
-Phase 5: Smart Learning Features
-[ ] Better rhyme guidance
-[ ] Syllable guidance
-[ ] Pantun learning activities
-
-Phase 6: Testing and Finalisation
-[ ] Full testing
-[ ] Documentation
-[ ] Deployment/demo preparation
+Phase 1: Student Work Flow                         [DONE]
+Phase 2: Lecturer Work Flow                        [DONE]
+Phase 3: Authentication                            [DONE]
+Phase 4: Real Dashboards + Filters                 [DONE]
+Phase 5: Administrator Features                    [NEXT]
+         User management, deactivate, reset password
+Phase 6: Lecturer Students + Activities pages
+Phase 7: Audit logs + Backups
+Phase 8: Smart learning features (syllables, better rhyme)
+Phase 9: Testing, documentation, deployment/demo
 
 
-12. IMPORTANT FILES
-==================
+11. IMPORTANT FILES
+===================
 
-Frontend layout:
-- frontend/src/components/DashboardLayout.tsx
+Backend:
+- backend/server.js              (all API routes, auth, database setup)
+- backend/.env                   (JWT_SECRET, DO NOT PUSH)
+- backend/.env.example           (placeholder, safe to push)
+- backend/database/pantunlingo.db (DO NOT PUSH)
 
-Student pantun editor:
-- frontend/src/pages/StudentPantunEditor.tsx
+Frontend core:
+- frontend/src/App.tsx                          (routes)
+- frontend/src/auth.ts                          (API_URL, session, apiFetch)
+- frontend/src/components/ProtectedRoute.tsx    (role protection)
+- frontend/src/components/DashboardLayout.tsx   (sidebar layout)
 
-Student drafts page:
-- frontend/src/pages/StudentDrafts.tsx
+Frontend pages:
+- LoginPage.tsx
+- StudentDashboard.tsx
+- StudentPantunEditor.tsx
+- StudentDrafts.tsx
+- StudentSubmissions.tsx
+- LecturerDashboard.tsx
+- LecturerReviewSubmissions.tsx
+- AdminDashboard.tsx (placeholder)
 
-Backend server:
-- backend/server.js
-
-SQLite database (do not push to GitHub):
-- backend/database/pantunlingo.db
-
-Git safety file:
+Git safety:
 - .gitignore
 
 
-13. CURRENT API ROUTES
+12. CURRENT API ROUTES
 ======================
 
+Public:
 GET    /api/health
+POST   /api/auth/login
+
+Any logged-in user:
+GET    /api/auth/me
+
+Student:
+GET    /api/drafts/mine
 POST   /api/drafts
-GET    /api/drafts/student/:studentId
 GET    /api/drafts/:draftId
-PUT    /api/drafts/:draftId
-DELETE /api/drafts/:draftId
+PUT    /api/drafts/:draftId            (draft status only)
+DELETE /api/drafts/:draftId            (draft status only)
+PATCH  /api/drafts/:draftId/submit
+GET    /api/submissions/mine
+GET    /api/student/stats
+
+Lecturer:
+GET    /api/lecturer/submissions
+PATCH  /api/submissions/:draftId/review
+GET    /api/lecturer/stats
+
+
+13. FRONTEND ROUTES
+===================
+
+/                       Login
+/student                Student dashboard
+/student/write-pantun   Write / edit pantun (?draftId=)
+/student/drafts         My Drafts (?status=draft)
+/student/submissions    Submissions (?status=submitted | reviewed)
+/lecturer               Lecturer dashboard
+/lecturer/review        Review Submissions
+/admin                  Admin dashboard
 
 
 END OF ROADMAP
