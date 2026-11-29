@@ -1,6 +1,12 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router";
-import { clearSession, getUser } from "../auth";
+import {
+  apiFetch,
+  clearSession,
+  getSeenActivities,
+  getUser,
+  markActivitiesSeen,
+} from "../auth";
 
 type UserRole = "Student" | "Lecturer" | "Administrator";
 
@@ -28,6 +34,7 @@ const studentMenu: MenuItem[] = [
 
 const lecturerMenu: MenuItem[] = [
   { label: "Dashboard", to: "/lecturer" },
+  { label: "Classes", to: "/lecturer/classes" },
   { label: "Activities", to: "/lecturer/activities" },
   { label: "Review Submissions", to: "/lecturer/review" },
   { label: "Students", to: "/lecturer/students" },
@@ -37,7 +44,7 @@ const adminMenu: MenuItem[] = [
   { label: "Dashboard", to: "/admin" },
   { label: "Users", to: "/admin/users" },
   { label: "Audit Logs", to: "/admin/audit-logs" },
-{ label: "Backups", to: "/admin/backups" },
+  { label: "Backups", to: "/admin/backups" },
 ];
 
 function DashboardLayout({
@@ -51,6 +58,56 @@ function DashboardLayout({
   const navigate = useNavigate();
   const displayName = getUser()?.fullName ?? name;
   const [showLogoutConfirmation, setShowLogoutConfirmation] = useState(false);
+
+  // Student activity badge
+  const [pendingIds, setPendingIds] = useState<number[]>([]);
+  const [unseenCount, setUnseenCount] = useState(0);
+  const isStudent = role === "Student";
+  const onActivitiesPage = isStudent && activeMenu === "Activities";
+
+  useEffect(() => {
+    if (!isStudent) {
+      return;
+    }
+
+    let cancelled = false;
+
+    async function loadPending() {
+      try {
+        const response = await apiFetch("/api/student/activities/pending");
+        if (!response.ok) return;
+
+        const data = await response.json();
+        if (cancelled || !data.success) return;
+
+        const ids: number[] = data.ids;
+        setPendingIds(ids);
+
+        // Already on the Activities page: count as seen.
+        if (onActivitiesPage) {
+          markActivitiesSeen(ids);
+          setUnseenCount(0);
+          return;
+        }
+
+        const seen = getSeenActivities();
+        setUnseenCount(ids.filter((id) => !seen.includes(id)).length);
+      } catch {
+        // Badge is optional. Ignore network errors here.
+      }
+    }
+
+    loadPending();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isStudent, onActivitiesPage]);
+
+  function handleActivitiesClick() {
+    markActivitiesSeen(pendingIds);
+    setUnseenCount(0);
+  }
 
   function handleLogout() {
     setShowLogoutConfirmation(false);
@@ -98,24 +155,41 @@ function DashboardLayout({
                 );
               }
 
+              const showBadge =
+                isStudent && item.to === "/student/activities" && unseenCount > 0;
+
               return (
                 <NavLink
                   key={item.label}
                   to={item.to}
+                  onClick={
+                    isStudent && item.to === "/student/activities"
+                      ? handleActivitiesClick
+                      : undefined
+                  }
                   end={
                     item.to === "/student" ||
                     item.to === "/lecturer" ||
                     item.to === "/admin"
                   }
                   className={({ isActive }) =>
-                    `block w-full rounded-xl px-4 py-3 text-left text-sm font-semibold transition ${
+                    `flex w-full items-center justify-between rounded-xl px-4 py-3 text-left text-sm font-semibold transition ${
                       isActive || item.label === activeMenu
                         ? "bg-violet-600 text-white shadow-lg shadow-violet-950/30"
                         : "text-violet-100 hover:bg-white/10 hover:text-white"
                     }`
                   }
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+
+                  {showBadge && (
+                    <span
+                      title={`${unseenCount} activit${unseenCount === 1 ? "y" : "ies"} not submitted yet`}
+                      className="flex h-6 min-w-6 items-center justify-center rounded-full bg-red-500 px-2 text-xs font-bold text-white shadow-sm"
+                    >
+                      {unseenCount > 9 ? "9+" : unseenCount}
+                    </span>
+                  )}
                 </NavLink>
               );
             })}

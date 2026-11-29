@@ -11,10 +11,13 @@ export type SessionUser = {
 
 const TOKEN_KEY = "pantunlingo_token";
 const USER_KEY = "pantunlingo_user";
+const SEEN_ACTIVITIES_KEY = "pantunlingo_seen_activities";
 
 export function saveSession(token: string, user: SessionUser) {
   localStorage.setItem(TOKEN_KEY, token);
   localStorage.setItem(USER_KEY, JSON.stringify(user));
+  // Fresh login: show the activity badge again.
+  localStorage.removeItem(SEEN_ACTIVITIES_KEY);
 }
 
 export function getToken() {
@@ -38,10 +41,28 @@ export function getUser(): SessionUser | null {
 export function clearSession() {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
+  localStorage.removeItem(SEEN_ACTIVITIES_KEY);
 }
 
 export function homeFor(role: AppRole) {
   return role === "student" ? "/student" : role === "lecturer" ? "/lecturer" : "/admin";
+}
+
+// ---------- Activity badge (student) ----------
+// IDs of activities the student has already seen in this login session.
+export function getSeenActivities(): number[] {
+  try {
+    const raw = localStorage.getItem(SEEN_ACTIVITIES_KEY);
+    const ids = raw ? JSON.parse(raw) : [];
+    return Array.isArray(ids) ? ids.filter((id) => Number.isInteger(id)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function markActivitiesSeen(ids: number[]) {
+  const merged = Array.from(new Set([...getSeenActivities(), ...ids]));
+  localStorage.setItem(SEEN_ACTIVITIES_KEY, JSON.stringify(merged));
 }
 
 // Use this instead of fetch for every backend call.

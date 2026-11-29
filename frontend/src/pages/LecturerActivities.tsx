@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import DashboardLayout from "../components/DashboardLayout";
 import { apiFetch, getUser } from "../auth";
 
@@ -9,16 +10,20 @@ type Activity = {
   instructions: string | null;
   due_date: string | null;
   is_open: number;
-  lecturer_name: string;
+  class_names: string | null;
+  class_ids: string | null;
+  target_students: number;
   in_progress: number | null;
   awaiting: number | null;
   reviewed: number | null;
   total_pantun: number;
 };
 
-type Form = { title: string; theme: string; instructions: string; dueDate: string };
+type ClassOption = { id: number; name: string; student_count: number };
 
-const emptyForm: Form = { title: "", theme: "", instructions: "", dueDate: "" };
+type Form = { title: string; theme: string; instructions: string; dueDate: string; classIds: number[] };
+
+const emptyForm: Form = { title: "", theme: "", instructions: "", dueDate: "", classIds: [] };
 
 function formatDue(value: string | null) {
   if (!value) return "No due date";
@@ -38,10 +43,18 @@ function isOverdue(value: string | null) {
   return value < todayText;
 }
 
+function parseClassIds(value: string | null) {
+  if (!value) return [];
+  return value
+    .split(",")
+    .map((id) => Number(id))
+    .filter((id) => Number.isInteger(id) && id > 0);
+}
+
 function LecturerActivities() {
   const me = getUser();
   const [activities, setActivities] = useState<Activity[]>([]);
-  const [totalStudents, setTotalStudents] = useState(0);
+  const [classes, setClasses] = useState<ClassOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
   const [notice, setNotice] = useState("");
@@ -54,30 +67,32 @@ function LecturerActivities() {
 
   const [deleteTarget, setDeleteTarget] = useState<Activity | null>(null);
 
-  async function loadActivities() {
+  async function loadAll() {
     try {
-      const response = await apiFetch("/api/lecturer/activities");
-      const data = await response.json();
+      const [activityResponse, classResponse] = await Promise.all([
+        apiFetch("/api/lecturer/activities"),
+        apiFetch("/api/lecturer/classes"),
+      ]);
+      const activityData = await activityResponse.json();
+      const classData = await classResponse.json();
 
-      if (!response.ok || !data.success) {
-        setErrorMessage(data.message || "Unable to load activities.");
+      if (!activityResponse.ok || !activityData.success) {
+        setErrorMessage(activityData.message || "Unable to load activities.");
         return;
       }
 
-      setActivities(data.activities);
-      setTotalStudents(data.totalStudents);
+      setActivities(activityData.activities);
+      setClasses(classData.success ? classData.classes : []);
       setErrorMessage("");
     } catch {
-      setErrorMessage(
-        "Unable to connect to the backend. Make sure the backend server is running on port 5000.",
-      );
+      setErrorMessage("Unable to connect to the backend. Make sure the backend server is running on port 5000.");
     } finally {
       setIsLoading(false);
     }
   }
 
   useEffect(() => {
-    loadActivities();
+    loadAll();
   }, []);
 
   function flash(text: string) {
@@ -87,7 +102,8 @@ function LecturerActivities() {
 
   function openCreate() {
     setEditId(null);
-    setForm(emptyForm);
+    // One class only: tick it automatically.
+    setForm({ ...emptyForm, classIds: classes.length === 1 ? [classes[0].id] : [] });
     setFormError("");
     setShowForm(true);
   }
@@ -99,25 +115,37 @@ function LecturerActivities() {
       theme: activity.theme,
       instructions: activity.instructions ?? "",
       dueDate: activity.due_date ?? "",
+      classIds: parseClassIds(activity.class_ids),
     });
     setFormError("");
     setShowForm(true);
   }
 
+  function toggleClass(classId: number) {
+    setForm((current) => ({
+      ...current,
+      classIds: current.classIds.includes(classId)
+        ? current.classIds.filter((id) => id !== classId)
+        : [...current.classIds, classId],
+    }));
+  }
+
   async function saveActivity(event: FormEvent) {
     event.preventDefault();
+
+    if (form.classIds.length === 0) {
+      setFormError("Please choose at least one class.");
+      return;
+    }
+
     setIsSaving(true);
     setFormError("");
 
     try {
-      const response = await apiFetch(
-        editId ? `/api/lecturer/activities/${editId}` : "/api/lecturer/activities",
-        {
-          method: editId ? "PUT" : "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(form),
-        },
-      );
+      const response = await apiFetch(editId ? `/api/lecturer/activities/${editId}` : "/api/lecturer/activities", {
+        method: editId ? "PUT" : "POST",
+        body: JSON.stringify(form),
+      });
       const data = await response.json();
 
       if (!response.ok || !data.success) {
@@ -127,7 +155,7 @@ function LecturerActivities() {
 
       setShowForm(false);
       flash(data.message);
-      loadActivities();
+      loadAll();
     } catch {
       setFormError("Unable to connect to the backend.");
     } finally {
@@ -137,9 +165,7 @@ function LecturerActivities() {
 
   async function toggleOpen(activity: Activity) {
     try {
-      const response = await apiFetch(`/api/lecturer/activities/${activity.id}/status`, {
-        method: "PATCH",
-      });
+      const response = await apiFetch(`/api/lecturer/activities/${activity.id}/status`, { method: "PATCH" });
       const data = await response.json();
 
       if (!response.ok || !data.success) {
@@ -148,7 +174,7 @@ function LecturerActivities() {
       }
 
       flash(data.message);
-      loadActivities();
+      loadAll();
     } catch {
       setErrorMessage("Unable to connect to the backend.");
     }
@@ -158,16 +184,14 @@ function LecturerActivities() {
     if (!deleteTarget) return;
 
     try {
-      const response = await apiFetch(`/api/lecturer/activities/${deleteTarget.id}`, {
-        method: "DELETE",
-      });
+      const response = await apiFetch(`/api/lecturer/activities/${deleteTarget.id}`, { method: "DELETE" });
       const data = await response.json();
 
       if (!response.ok || !data.success) {
         setErrorMessage(data.message || "Failed to delete activity.");
       } else {
         flash(data.message);
-        loadActivities();
+        loadAll();
       }
     } catch {
       setErrorMessage("Unable to connect to the backend.");
@@ -181,25 +205,34 @@ function LecturerActivities() {
       role="Lecturer"
       name={me?.fullName ?? "Lecturer"}
       title="Activities"
-      description="Create pantun tasks for students, set a theme and due date, and track progress."
+      description="Create pantun tasks for your classes, set a theme and due date, and track progress."
       activeMenu="Activities"
     >
       {notice && (
         <div className="mb-6 rounded-xl bg-emerald-50 p-4 text-sm font-semibold text-emerald-700">{notice}</div>
       )}
-
       {errorMessage && (
         <div className="mb-6 rounded-xl bg-red-50 p-4 text-sm font-semibold text-red-700">{errorMessage}</div>
       )}
 
+      {!isLoading && classes.length === 0 && (
+        <div className="mb-6 rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-800">
+          You have no classes yet.{" "}
+          <Link to="/lecturer/classes" className="underline">
+            Create a class
+          </Link>{" "}
+          first, then assign activities to it.
+        </div>
+      )}
+
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-slate-500">
-          {activities.length} activit{activities.length === 1 ? "y" : "ies"} · {totalStudents} active student
-          {totalStudents === 1 ? "" : "s"}
+          {activities.length} activit{activities.length === 1 ? "y" : "ies"}
         </p>
         <button
           onClick={openCreate}
-          className="rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-violet-700"
+          disabled={classes.length === 0}
+          className="rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
           + New Activity
         </button>
@@ -216,7 +249,8 @@ function LecturerActivities() {
         <div className="grid gap-5 lg:grid-cols-2">
           {activities.map((activity) => {
             const submitted = (activity.awaiting ?? 0) + (activity.reviewed ?? 0);
-            const percent = totalStudents ? Math.round((submitted / totalStudents) * 100) : 0;
+            const target = activity.target_students ?? 0;
+            const percent = target ? Math.round((submitted / target) * 100) : 0;
             const overdue = activity.is_open === 1 && isOverdue(activity.due_date);
 
             return (
@@ -226,9 +260,7 @@ function LecturerActivities() {
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-xs font-bold uppercase tracking-[0.18em] text-violet-700">
-                      {activity.theme}
-                    </p>
+                    <p className="text-xs font-bold uppercase tracking-[0.18em] text-violet-700">{activity.theme}</p>
                     <h2 className="mt-1 text-xl font-bold text-slate-900">{activity.title}</h2>
                   </div>
                   <span
@@ -240,10 +272,22 @@ function LecturerActivities() {
                   </span>
                 </div>
 
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {activity.class_names ? (
+                    activity.class_names.split(", ").map((name) => (
+                      <span key={name} className="rounded-full bg-violet-100 px-3 py-1 text-xs font-bold text-violet-800">
+                        {name}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-bold text-red-700">
+                      No class assigned. Click Edit to choose one.
+                    </span>
+                  )}
+                </div>
+
                 {activity.instructions && (
-                  <p className="mt-3 whitespace-pre-line text-sm leading-6 text-slate-600">
-                    {activity.instructions}
-                  </p>
+                  <p className="mt-3 whitespace-pre-line text-sm leading-6 text-slate-600">{activity.instructions}</p>
                 )}
 
                 <p className={`mt-3 text-sm font-semibold ${overdue ? "text-red-600" : "text-slate-500"}`}>
@@ -254,7 +298,7 @@ function LecturerActivities() {
                 <div className="mt-4">
                   <div className="mb-1 flex justify-between text-xs font-semibold text-slate-500">
                     <span>
-                      {submitted}/{totalStudents} submitted
+                      {submitted}/{target} submitted
                     </span>
                     <span>{percent}%</span>
                   </div>
@@ -310,7 +354,10 @@ function LecturerActivities() {
 
       {showForm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
-          <form onSubmit={saveActivity} className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+          <form
+            onSubmit={saveActivity}
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
+          >
             <h2 className="mb-4 text-xl font-bold text-slate-900">{editId ? "Edit Activity" : "New Activity"}</h2>
 
             {formError && (
@@ -336,6 +383,24 @@ function LecturerActivities() {
               className="mb-3 w-full rounded-xl border border-slate-200 px-4 py-2 outline-none focus:border-violet-500"
               required
             />
+
+            <label className="mb-1 block text-sm font-semibold text-slate-700">Classes</label>
+            <div className="mb-3 space-y-2 rounded-xl border border-slate-200 p-3">
+              {classes.map((item) => (
+                <label key={item.id} className="flex cursor-pointer items-center gap-3 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={form.classIds.includes(item.id)}
+                    onChange={() => toggleClass(item.id)}
+                    className="h-4 w-4 accent-violet-600"
+                  />
+                  <span className="font-semibold">{item.name}</span>
+                  <span className="text-slate-400">
+                    ({item.student_count} student{item.student_count === 1 ? "" : "s"})
+                  </span>
+                </label>
+              ))}
+            </div>
 
             <label className="mb-1 block text-sm font-semibold text-slate-700">
               Instructions <span className="font-normal text-slate-400">(optional)</span>
