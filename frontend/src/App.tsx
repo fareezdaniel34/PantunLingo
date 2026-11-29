@@ -10,6 +10,7 @@ import StudentSubmissions from "./pages/StudentSubmissions";
 
 import LecturerDashboard from "./pages/LecturerDashboard";
 import LecturerReviewSubmissions from "./pages/LecturerReviewSubmissions";
+import LecturerStudents from "./pages/LecturerStudents";
 
 import AdminDashboard from "./pages/AdminDashboard";
 import AdminUsers from "./pages/AdminUsers";
@@ -32,6 +33,7 @@ function App() {
       <Route element={<ProtectedRoute allow="lecturer" />}>
         <Route path="/lecturer" element={<LecturerDashboard />} />
         <Route path="/lecturer/review" element={<LecturerReviewSubmissions />} />
+        <Route path="/lecturer/students" element={<LecturerStudents />} />
       </Route>
 
       {/* Admin only */}

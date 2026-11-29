@@ -907,7 +907,61 @@ app.get("/api/admin/audit-logs", requireAuth("admin"), (request, response) => {
 
   response.json({ success: true, logs, actions });
 });
+// ---------- Lecturer: students ----------
+app.get("/api/lecturer/students", requireAuth("lecturer"), (request, response) => {
+  const students = db
+    .prepare(`
+      SELECT u.id, u.full_name, u.email, u.is_active,
+             SUM(CASE WHEN p.status = 'draft' THEN 1 ELSE 0 END) AS drafts,
+             SUM(CASE WHEN p.status = 'submitted' THEN 1 ELSE 0 END) AS awaiting,
+             SUM(CASE WHEN p.status = 'reviewed' THEN 1 ELSE 0 END) AS reviewed,
+             ROUND(AVG(CASE WHEN p.status = 'reviewed' THEN p.score END), 1) AS average_score,
+             MAX(p.updated_at) AS last_activity
+      FROM users u
+      LEFT JOIN pantun_drafts p ON p.student_id = u.id
+      WHERE u.role = 'student'
+      GROUP BY u.id
+      ORDER BY u.full_name
+    `)
+    .all()
+    .map((row) => ({
+      ...row,
+      drafts: row.drafts ?? 0,
+      awaiting: row.awaiting ?? 0,
+      reviewed: row.reviewed ?? 0,
+    }));
 
+  response.json({ success: true, students });
+});
+
+// Only submitted/reviewed pantun. Drafts stay private to the student.
+app.get("/api/lecturer/students/:studentId/pantun", requireAuth("lecturer"), (request, response) => {
+  const studentId = parseId(request.params.studentId);
+
+  if (!studentId) {
+    return response.status(400).json({ success: false, message: "Invalid student ID." });
+  }
+
+  const student = db
+    .prepare("SELECT id, full_name, email FROM users WHERE id = ? AND role = 'student'")
+    .get(studentId);
+
+  if (!student) {
+    return response.status(404).json({ success: false, message: "Student not found." });
+  }
+
+  const pantun = db
+    .prepare(`
+      SELECT id, title, line_1, line_2, line_3, line_4, rhyme_pattern, status,
+             score, feedback, submitted_at, reviewed_at
+      FROM pantun_drafts
+      WHERE student_id = ? AND status IN ('submitted', 'reviewed')
+      ORDER BY COALESCE(submitted_at, updated_at) DESC
+    `)
+    .all(studentId);
+
+  response.json({ success: true, student, pantun });
+});
 app.listen(PORT, () => {
   console.log(`PantunLingo backend running at http://localhost:${PORT}`);
   console.log(`Database file: ${databasePath}`);

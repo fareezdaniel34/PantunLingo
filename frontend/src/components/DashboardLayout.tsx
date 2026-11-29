@@ -29,7 +29,7 @@ const lecturerMenu: MenuItem[] = [
   { label: "Dashboard", to: "/lecturer" },
   { label: "Activities" },
   { label: "Review Submissions", to: "/lecturer/review" },
-  { label: "Students" },
+  { label: "Students", to: "/lecturer/students" },
 ];
 
 const adminMenu: MenuItem[] = [
