@@ -48,6 +48,16 @@ db.exec(`
 
     FOREIGN KEY (student_id) REFERENCES users(id)
   );
+
+  CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    user_name TEXT,
+    user_role TEXT,
+    action TEXT NOT NULL,
+    details TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
 `);
 
 // Add new columns to an existing database without losing data.
@@ -93,6 +103,19 @@ for (const user of demoUsers) {
       existing.id,
     );
     console.log(`Password set for demo ${user.role}.`);
+  }
+}
+
+// ---------- Audit log helper ----------
+// Never put passwords or tokens in "details".
+function logAction(user, action, details = "") {
+  try {
+    db.prepare(`
+      INSERT INTO audit_logs (user_id, user_name, user_role, action, details)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(user?.id ?? null, user?.full_name ?? null, user?.role ?? null, action, details);
+  } catch (error) {
+    console.error("Failed to write audit log:", error.message);
   }
 }
 
@@ -184,12 +207,12 @@ app.post("/api/auth/login", (request, response) => {
     });
   }
 
-  const user = db
-    .prepare("SELECT * FROM users WHERE email = ?")
-    .get(email.trim().toLowerCase());
+  const cleanEmail = email.trim().toLowerCase();
+  const user = db.prepare("SELECT * FROM users WHERE email = ?").get(cleanEmail);
 
   // Same message for wrong email or wrong password (do not reveal which).
   if (!user || !user.password_hash || !bcrypt.compareSync(password, user.password_hash)) {
+    logAction(user ?? null, "LOGIN_FAILED", `Failed login for ${cleanEmail}`);
     return response.status(401).json({
       success: false,
       message: "Incorrect email or password.",
@@ -197,6 +220,7 @@ app.post("/api/auth/login", (request, response) => {
   }
 
   if (user.is_active === 0) {
+    logAction(user, "LOGIN_BLOCKED", "Deactivated account tried to log in");
     return response.status(403).json({
       success: false,
       message: "This account has been deactivated. Please contact the administrator.",
@@ -207,6 +231,7 @@ app.post("/api/auth/login", (request, response) => {
     expiresIn: "8h",
   });
 
+  logAction(user, "LOGIN", "Logged in");
   return response.json({ success: true, token, user: toPublicUser(user) });
 });
 
@@ -260,6 +285,7 @@ app.post("/api/drafts", requireAuth("student"), (request, response) => {
     .prepare("SELECT * FROM pantun_drafts WHERE id = ?")
     .get(result.lastInsertRowid);
 
+  logAction(request.user, "DRAFT_CREATE", `Created draft "${draft.title}" (#${draft.id})`);
   response.status(201).json({ success: true, message: "Draft saved successfully.", draft });
 });
 
@@ -328,6 +354,7 @@ app.put("/api/drafts/:draftId", requireAuth("student"), (request, response) => {
   );
 
   const draft = db.prepare("SELECT * FROM pantun_drafts WHERE id = ?").get(draftId);
+  logAction(request.user, "DRAFT_UPDATE", `Updated draft "${draft.title}" (#${draftId})`);
   response.json({ success: true, message: "Draft updated successfully.", draft });
 });
 
@@ -354,6 +381,7 @@ app.delete("/api/drafts/:draftId", requireAuth("student"), (request, response) =
   }
 
   db.prepare("DELETE FROM pantun_drafts WHERE id = ?").run(draftId);
+  logAction(request.user, "DRAFT_DELETE", `Deleted draft "${draft.title}" (#${draftId})`);
 
   response.json({
     success: true,
@@ -391,6 +419,7 @@ app.patch("/api/drafts/:draftId/submit", requireAuth("student"), (request, respo
   `).run(draftId);
 
   const updated = db.prepare("SELECT * FROM pantun_drafts WHERE id = ?").get(draftId);
+  logAction(request.user, "PANTUN_SUBMIT", `Submitted "${draft.title}" (#${draftId})`);
 
   response.json({
     success: true,
@@ -482,6 +511,11 @@ app.patch("/api/submissions/:draftId/review", requireAuth("lecturer"), (request,
   `).run(numericScore, feedback.trim(), draftId);
 
   const reviewed = db.prepare(`${lecturerSelect} WHERE p.id = ?`).get(draftId);
+  logAction(
+    request.user,
+    "PANTUN_REVIEW",
+    `Reviewed "${submission.title}" (#${draftId}) by ${reviewed.student_name}, score ${numericScore}`,
+  );
 
   response.json({
     success: true,
@@ -681,6 +715,8 @@ app.post("/api/admin/users", requireAuth("admin"), (request, response) => {
     .prepare("INSERT INTO users (full_name, email, role, password_hash, is_active) VALUES (?, ?, ?, ?, 1)")
     .run(fullName, email, role, bcrypt.hashSync(password, 10));
 
+  logAction(request.user, "USER_CREATE", `Created ${role} account ${fullName} (${email})`);
+
   response.status(201).json({
     success: true,
     message: `Account for ${fullName} created.`,
@@ -693,7 +729,8 @@ app.put("/api/admin/users/:userId", requireAuth("admin"), (request, response) =>
   const userId = readUserId(request, response);
   if (userId === null) return;
 
-  if (!adminUserRow(userId)) {
+  const before = adminUserRow(userId);
+  if (!before) {
     return response.status(404).json({ success: false, message: "User not found." });
   }
 
@@ -738,6 +775,18 @@ app.put("/api/admin/users/:userId", requireAuth("admin"), (request, response) =>
     );
   }
 
+  const changes = [];
+  if (before.full_name !== fullName) changes.push(`name "${before.full_name}" → "${fullName}"`);
+  if (before.email !== email) changes.push(`email ${before.email} → ${email}`);
+  if (before.role !== role) changes.push(`role ${before.role} → ${role}`);
+  if (password) changes.push("password reset");
+
+  logAction(
+    request.user,
+    "USER_UPDATE",
+    `Updated ${fullName} (#${userId})${changes.length ? ": " + changes.join(", ") : ""}`,
+  );
+
   response.json({ success: true, message: "User updated.", user: adminUserRow(userId) });
 });
 
@@ -754,13 +803,13 @@ app.patch("/api/admin/users/:userId/password", requireAuth("admin"), (request, r
     });
   }
 
-  const result = db
-    .prepare("UPDATE users SET password_hash = ? WHERE id = ?")
-    .run(bcrypt.hashSync(password, 10), userId);
-
-  if (result.changes === 0) {
+  const target = adminUserRow(userId);
+  if (!target) {
     return response.status(404).json({ success: false, message: "User not found." });
   }
+
+  db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(bcrypt.hashSync(password, 10), userId);
+  logAction(request.user, "USER_PASSWORD_RESET", `Reset password for ${target.full_name} (#${userId})`);
 
   response.json({ success: true, message: "Password has been reset." });
 });
@@ -783,6 +832,11 @@ app.patch("/api/admin/users/:userId/status", requireAuth("admin"), (request, res
   }
 
   db.prepare("UPDATE users SET is_active = ? WHERE id = ?").run(nextActive, userId);
+  logAction(
+    request.user,
+    nextActive ? "USER_ACTIVATE" : "USER_DEACTIVATE",
+    `${nextActive ? "Activated" : "Deactivated"} ${existing.full_name} (#${userId})`,
+  );
 
   response.json({
     success: true,
@@ -811,7 +865,47 @@ app.delete("/api/admin/users/:userId", requireAuth("admin"), (request, response)
   }
 
   db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+  logAction(request.user, "USER_DELETE", `Deleted ${existing.role} ${existing.full_name} (${existing.email})`);
+
   response.json({ success: true, message: `${existing.full_name} deleted.` });
+});
+
+// ---------- Admin: audit logs ----------
+app.get("/api/admin/audit-logs", requireAuth("admin"), (request, response) => {
+  const action = String(request.query.action ?? "").trim();
+  const search = String(request.query.search ?? "").trim();
+  const limit = Math.min(Math.max(Number(request.query.limit) || 200, 1), 1000);
+
+  const conditions = [];
+  const params = [];
+
+  if (action) {
+    conditions.push("action = ?");
+    params.push(action);
+  }
+  if (search) {
+    conditions.push("(user_name LIKE ? OR details LIKE ?)");
+    params.push(`%${search}%`, `%${search}%`);
+  }
+
+  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+
+  const logs = db
+    .prepare(`
+      SELECT id, user_id, user_name, user_role, action, details, created_at
+      FROM audit_logs
+      ${where}
+      ORDER BY id DESC
+      LIMIT ?
+    `)
+    .all(...params, limit);
+
+  const actions = db
+    .prepare("SELECT DISTINCT action FROM audit_logs ORDER BY action")
+    .all()
+    .map((row) => row.action);
+
+  response.json({ success: true, logs, actions });
 });
 
 app.listen(PORT, () => {

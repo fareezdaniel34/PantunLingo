@@ -13,6 +13,7 @@ import LecturerReviewSubmissions from "./pages/LecturerReviewSubmissions";
 
 import AdminDashboard from "./pages/AdminDashboard";
 import AdminUsers from "./pages/AdminUsers";
+import AdminAuditLogs from "./pages/AdminAuditLogs";
 function App() {
   return (
     <Routes>
@@ -37,6 +38,7 @@ function App() {
       <Route element={<ProtectedRoute allow="admin" />}>
         <Route path="/admin" element={<AdminDashboard />} />
         <Route path="/admin/users" element={<AdminUsers />} />
+        <Route path="/admin/audit-logs" element={<AdminAuditLogs />} />
       </Route>
 
       {/* Unknown URL goes back to login */}
