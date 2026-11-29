@@ -58,6 +58,20 @@ db.exec(`
     details TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+
+  CREATE TABLE IF NOT EXISTS activities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lecturer_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    theme TEXT NOT NULL,
+    instructions TEXT,
+    due_date TEXT,
+    is_open INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (lecturer_id) REFERENCES users(id)
+  );
 `);
 
 // Add new columns to an existing database without losing data.
@@ -79,6 +93,7 @@ addColumnIfMissing("pantun_drafts", "feedback", "TEXT");
 addColumnIfMissing("pantun_drafts", "score", "INTEGER");
 addColumnIfMissing("pantun_drafts", "submitted_at", "TEXT");
 addColumnIfMissing("pantun_drafts", "reviewed_at", "TEXT");
+addColumnIfMissing("pantun_drafts", "activity_id", "INTEGER"); // NULL = free writing
 
 // ---------- Demo accounts (development only) ----------
 const demoUsers = [
@@ -192,6 +207,13 @@ function parseId(value) {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
+// Pantun counts as late if submitted (Malaysia time, UTC+8) after the due date.
+const LATE_SQL = `
+  CASE WHEN a.due_date IS NOT NULL AND p.submitted_at IS NOT NULL
+            AND date(p.submitted_at, '+8 hours') > a.due_date
+       THEN 1 ELSE 0 END
+`;
+
 // ---------- Public routes ----------
 app.get("/api/health", (request, response) => {
   response.json({ success: true, message: "PantunLingo backend is running." });
@@ -244,11 +266,13 @@ app.get("/api/auth/me", requireAuth(), (request, response) => {
 app.get("/api/drafts/mine", requireAuth("student"), (request, response) => {
   const drafts = db
     .prepare(`
-      SELECT id, title, line_1, line_2, line_3, line_4, rhyme_pattern,
-             status, created_at, updated_at
-      FROM pantun_drafts
-      WHERE student_id = ? AND status = 'draft'
-      ORDER BY updated_at DESC, id DESC
+      SELECT p.id, p.title, p.line_1, p.line_2, p.line_3, p.line_4, p.rhyme_pattern,
+             p.status, p.created_at, p.updated_at, p.activity_id,
+             a.title AS activity_title, a.due_date AS activity_due_date, a.is_open AS activity_is_open
+      FROM pantun_drafts p
+      LEFT JOIN activities a ON a.id = p.activity_id
+      WHERE p.student_id = ? AND p.status = 'draft'
+      ORDER BY p.updated_at DESC, p.id DESC
     `)
     .all(request.user.id);
 
@@ -265,11 +289,38 @@ app.post("/api/drafts", requireAuth("student"), (request, response) => {
 
   const { title, line1, line2, line3, line4, rhymePattern } = request.body;
 
+  // Optional: link this pantun to an activity.
+  let activityId = null;
+  if (request.body.activityId !== undefined && request.body.activityId !== null && request.body.activityId !== "") {
+    activityId = parseId(request.body.activityId);
+    if (!activityId) {
+      return response.status(400).json({ success: false, message: "Invalid activity." });
+    }
+
+    const activity = db.prepare("SELECT id, title, is_open FROM activities WHERE id = ?").get(activityId);
+    if (!activity) {
+      return response.status(404).json({ success: false, message: "Activity not found." });
+    }
+    if (!activity.is_open) {
+      return response.status(400).json({ success: false, message: "This activity is closed." });
+    }
+
+    const already = db
+      .prepare("SELECT id FROM pantun_drafts WHERE student_id = ? AND activity_id = ?")
+      .get(request.user.id, activityId);
+    if (already) {
+      return response.status(409).json({
+        success: false,
+        message: "You already have a pantun for this activity. Edit it in My Drafts.",
+      });
+    }
+  }
+
   const result = db
     .prepare(`
       INSERT INTO pantun_drafts
-        (student_id, title, line_1, line_2, line_3, line_4, rhyme_pattern)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+        (student_id, title, line_1, line_2, line_3, line_4, rhyme_pattern, activity_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `)
     .run(
       request.user.id,
@@ -279,13 +330,18 @@ app.post("/api/drafts", requireAuth("student"), (request, response) => {
       line3.trim(),
       line4.trim(),
       rhymePattern.trim(),
+      activityId,
     );
 
   const draft = db
     .prepare("SELECT * FROM pantun_drafts WHERE id = ?")
     .get(result.lastInsertRowid);
 
-  logAction(request.user, "DRAFT_CREATE", `Created draft "${draft.title}" (#${draft.id})`);
+  logAction(
+    request.user,
+    "DRAFT_CREATE",
+    `Created draft "${draft.title}" (#${draft.id})${activityId ? ` for activity #${activityId}` : ""}`,
+  );
   response.status(201).json({ success: true, message: "Draft saved successfully.", draft });
 });
 
@@ -297,7 +353,13 @@ app.get("/api/drafts/:draftId", requireAuth("student"), (request, response) => {
   }
 
   const draft = db
-    .prepare("SELECT * FROM pantun_drafts WHERE id = ? AND student_id = ?")
+    .prepare(`
+      SELECT p.*, a.title AS activity_title, a.theme AS activity_theme,
+             a.due_date AS activity_due_date, a.is_open AS activity_is_open
+      FROM pantun_drafts p
+      LEFT JOIN activities a ON a.id = p.activity_id
+      WHERE p.id = ? AND p.student_id = ?
+    `)
     .get(draftId, request.user.id);
 
   if (!draft) {
@@ -398,7 +460,12 @@ app.patch("/api/drafts/:draftId/submit", requireAuth("student"), (request, respo
   }
 
   const draft = db
-    .prepare("SELECT id, title, status FROM pantun_drafts WHERE id = ? AND student_id = ?")
+    .prepare(`
+      SELECT p.id, p.title, p.status, p.activity_id, a.is_open AS activity_is_open
+      FROM pantun_drafts p
+      LEFT JOIN activities a ON a.id = p.activity_id
+      WHERE p.id = ? AND p.student_id = ?
+    `)
     .get(draftId, request.user.id);
 
   if (!draft) {
@@ -409,6 +476,13 @@ app.patch("/api/drafts/:draftId/submit", requireAuth("student"), (request, respo
     return response.status(400).json({
       success: false,
       message: "This pantun has already been submitted.",
+    });
+  }
+
+  if (draft.activity_id && draft.activity_is_open === 0) {
+    return response.status(400).json({
+      success: false,
+      message: "This activity has been closed by the lecturer. You can no longer submit.",
     });
   }
 
@@ -432,24 +506,50 @@ app.patch("/api/drafts/:draftId/submit", requireAuth("student"), (request, respo
 app.get("/api/submissions/mine", requireAuth("student"), (request, response) => {
   const submissions = db
     .prepare(`
-      SELECT id, title, line_1, line_2, line_3, line_4, rhyme_pattern, status,
-             feedback, score, submitted_at, reviewed_at, updated_at
-      FROM pantun_drafts
-      WHERE student_id = ? AND status IN ('submitted', 'reviewed')
-      ORDER BY COALESCE(submitted_at, updated_at) DESC, id DESC
+      SELECT p.id, p.title, p.line_1, p.line_2, p.line_3, p.line_4, p.rhyme_pattern, p.status,
+             p.feedback, p.score, p.submitted_at, p.reviewed_at, p.updated_at, p.activity_id,
+             a.title AS activity_title, a.due_date AS activity_due_date,
+             ${LATE_SQL} AS is_late
+      FROM pantun_drafts p
+      LEFT JOIN activities a ON a.id = p.activity_id
+      WHERE p.student_id = ? AND p.status IN ('submitted', 'reviewed')
+      ORDER BY COALESCE(p.submitted_at, p.updated_at) DESC, p.id DESC
     `)
     .all(request.user.id);
 
   response.json({ success: true, submissions });
 });
 
+// ---------- Student: activities ----------
+// Open activities, plus closed ones the student already took part in.
+app.get("/api/student/activities", requireAuth("student"), (request, response) => {
+  const activities = db
+    .prepare(`
+      SELECT a.id, a.title, a.theme, a.instructions, a.due_date, a.is_open, a.created_at,
+             u.full_name AS lecturer_name,
+             p.id AS my_pantun_id, p.status AS my_status, p.score AS my_score,
+             ${LATE_SQL} AS is_late
+      FROM activities a
+      JOIN users u ON u.id = a.lecturer_id
+      LEFT JOIN pantun_drafts p ON p.activity_id = a.id AND p.student_id = ?
+      WHERE a.is_open = 1 OR p.id IS NOT NULL
+      ORDER BY a.is_open DESC, COALESCE(a.due_date, '9999-12-31') ASC, a.id DESC
+    `)
+    .all(request.user.id);
+
+  response.json({ success: true, activities });
+});
+
 // ---------- Lecturer: review ----------
 const lecturerSelect = `
   SELECT p.id, p.title, p.line_1, p.line_2, p.line_3, p.line_4, p.rhyme_pattern,
          p.status, p.feedback, p.score, p.submitted_at, p.reviewed_at, p.updated_at,
+         p.activity_id, a.title AS activity_title, a.due_date AS activity_due_date,
+         ${LATE_SQL} AS is_late,
          u.full_name AS student_name, u.email AS student_email
   FROM pantun_drafts p
   JOIN users u ON u.id = p.student_id
+  LEFT JOIN activities a ON a.id = p.activity_id
 `;
 
 app.get("/api/lecturer/submissions", requireAuth("lecturer"), (request, response) => {
@@ -522,6 +622,232 @@ app.patch("/api/submissions/:draftId/review", requireAuth("lecturer"), (request,
     message: `"${submission.title}" reviewed successfully.`,
     submission: reviewed,
   });
+});
+
+// ---------- Lecturer: activities ----------
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+function readActivityBody(body) {
+  const title = String(body.title ?? "").trim();
+  const theme = String(body.theme ?? "").trim();
+  const instructions = String(body.instructions ?? "").trim();
+  const dueDate = String(body.dueDate ?? "").trim();
+
+  if (!title || !theme) {
+    return { error: "Title and theme are required." };
+  }
+  if (title.length > 120 || theme.length > 120) {
+    return { error: "Title and theme must be 120 characters or less." };
+  }
+  if (dueDate && !DATE_PATTERN.test(dueDate)) {
+    return { error: "Due date must be a valid date." };
+  }
+
+  return { title, theme, instructions: instructions || null, dueDate: dueDate || null };
+}
+
+function activityRow(activityId) {
+  return db
+    .prepare(`
+      SELECT a.id, a.title, a.theme, a.instructions, a.due_date, a.is_open,
+             a.created_at, a.updated_at, u.full_name AS lecturer_name,
+             SUM(CASE WHEN p.status = 'draft' THEN 1 ELSE 0 END) AS in_progress,
+             SUM(CASE WHEN p.status = 'submitted' THEN 1 ELSE 0 END) AS awaiting,
+             SUM(CASE WHEN p.status = 'reviewed' THEN 1 ELSE 0 END) AS reviewed,
+             COUNT(p.id) AS total_pantun
+      FROM activities a
+      JOIN users u ON u.id = a.lecturer_id
+      LEFT JOIN pantun_drafts p ON p.activity_id = a.id
+      WHERE a.id = ?
+      GROUP BY a.id
+    `)
+    .get(activityId);
+}
+
+app.get("/api/lecturer/activities", requireAuth("lecturer"), (request, response) => {
+  const activities = db
+    .prepare(`
+      SELECT a.id, a.title, a.theme, a.instructions, a.due_date, a.is_open,
+             a.created_at, a.updated_at, u.full_name AS lecturer_name,
+             SUM(CASE WHEN p.status = 'draft' THEN 1 ELSE 0 END) AS in_progress,
+             SUM(CASE WHEN p.status = 'submitted' THEN 1 ELSE 0 END) AS awaiting,
+             SUM(CASE WHEN p.status = 'reviewed' THEN 1 ELSE 0 END) AS reviewed,
+             COUNT(p.id) AS total_pantun
+      FROM activities a
+      JOIN users u ON u.id = a.lecturer_id
+      LEFT JOIN pantun_drafts p ON p.activity_id = a.id
+      GROUP BY a.id
+      ORDER BY a.is_open DESC, COALESCE(a.due_date, '9999-12-31') ASC, a.id DESC
+    `)
+    .all();
+
+  const totalStudents = db
+    .prepare("SELECT COUNT(*) AS total FROM users WHERE role = 'student' AND is_active = 1")
+    .get().total;
+
+  response.json({ success: true, activities, totalStudents });
+});
+
+app.post("/api/lecturer/activities", requireAuth("lecturer"), (request, response) => {
+  const data = readActivityBody(request.body);
+  if (data.error) {
+    return response.status(400).json({ success: false, message: data.error });
+  }
+
+  const result = db
+    .prepare(`
+      INSERT INTO activities (lecturer_id, title, theme, instructions, due_date)
+      VALUES (?, ?, ?, ?, ?)
+    `)
+    .run(request.user.id, data.title, data.theme, data.instructions, data.dueDate);
+
+  logAction(request.user, "ACTIVITY_CREATE", `Created activity "${data.title}" (#${result.lastInsertRowid})`);
+
+  response.status(201).json({
+    success: true,
+    message: `Activity "${data.title}" created.`,
+    activity: activityRow(result.lastInsertRowid),
+  });
+});
+
+app.put("/api/lecturer/activities/:activityId", requireAuth("lecturer"), (request, response) => {
+  const activityId = parseId(request.params.activityId);
+  if (!activityId) {
+    return response.status(400).json({ success: false, message: "Invalid activity ID." });
+  }
+
+  if (!db.prepare("SELECT id FROM activities WHERE id = ?").get(activityId)) {
+    return response.status(404).json({ success: false, message: "Activity not found." });
+  }
+
+  const data = readActivityBody(request.body);
+  if (data.error) {
+    return response.status(400).json({ success: false, message: data.error });
+  }
+
+  db.prepare(`
+    UPDATE activities
+    SET title = ?, theme = ?, instructions = ?, due_date = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `).run(data.title, data.theme, data.instructions, data.dueDate, activityId);
+
+  logAction(request.user, "ACTIVITY_UPDATE", `Updated activity "${data.title}" (#${activityId})`);
+
+  response.json({ success: true, message: "Activity updated.", activity: activityRow(activityId) });
+});
+
+// Open / close. Closed activities stop accepting new pantun and submissions.
+app.patch("/api/lecturer/activities/:activityId/status", requireAuth("lecturer"), (request, response) => {
+  const activityId = parseId(request.params.activityId);
+  if (!activityId) {
+    return response.status(400).json({ success: false, message: "Invalid activity ID." });
+  }
+
+  const activity = db.prepare("SELECT id, title, is_open FROM activities WHERE id = ?").get(activityId);
+  if (!activity) {
+    return response.status(404).json({ success: false, message: "Activity not found." });
+  }
+
+  const nextOpen = activity.is_open ? 0 : 1;
+  db.prepare("UPDATE activities SET is_open = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(
+    nextOpen,
+    activityId,
+  );
+
+  logAction(
+    request.user,
+    nextOpen ? "ACTIVITY_OPEN" : "ACTIVITY_CLOSE",
+    `${nextOpen ? "Reopened" : "Closed"} activity "${activity.title}" (#${activityId})`,
+  );
+
+  response.json({
+    success: true,
+    message: nextOpen ? "Activity reopened." : "Activity closed.",
+    activity: activityRow(activityId),
+  });
+});
+
+// Delete only if no student has written for it yet.
+app.delete("/api/lecturer/activities/:activityId", requireAuth("lecturer"), (request, response) => {
+  const activityId = parseId(request.params.activityId);
+  if (!activityId) {
+    return response.status(400).json({ success: false, message: "Invalid activity ID." });
+  }
+
+  const activity = activityRow(activityId);
+  if (!activity) {
+    return response.status(404).json({ success: false, message: "Activity not found." });
+  }
+
+  if (activity.total_pantun > 0) {
+    return response.status(400).json({
+      success: false,
+      message: "Students have already written for this activity. Close it instead.",
+    });
+  }
+
+  db.prepare("DELETE FROM activities WHERE id = ?").run(activityId);
+  logAction(request.user, "ACTIVITY_DELETE", `Deleted activity "${activity.title}" (#${activityId})`);
+
+  response.json({ success: true, message: `Activity "${activity.title}" deleted.` });
+});
+
+// ---------- Lecturer: students ----------
+app.get("/api/lecturer/students", requireAuth("lecturer"), (request, response) => {
+  const students = db
+    .prepare(`
+      SELECT u.id, u.full_name, u.email, u.is_active,
+             SUM(CASE WHEN p.status = 'draft' THEN 1 ELSE 0 END) AS drafts,
+             SUM(CASE WHEN p.status = 'submitted' THEN 1 ELSE 0 END) AS awaiting,
+             SUM(CASE WHEN p.status = 'reviewed' THEN 1 ELSE 0 END) AS reviewed,
+             ROUND(AVG(CASE WHEN p.status = 'reviewed' THEN p.score END), 1) AS average_score,
+             MAX(p.updated_at) AS last_activity
+      FROM users u
+      LEFT JOIN pantun_drafts p ON p.student_id = u.id
+      WHERE u.role = 'student'
+      GROUP BY u.id
+      ORDER BY u.full_name
+    `)
+    .all()
+    .map((row) => ({
+      ...row,
+      drafts: row.drafts ?? 0,
+      awaiting: row.awaiting ?? 0,
+      reviewed: row.reviewed ?? 0,
+    }));
+
+  response.json({ success: true, students });
+});
+
+// Only submitted/reviewed pantun. Drafts stay private to the student.
+app.get("/api/lecturer/students/:studentId/pantun", requireAuth("lecturer"), (request, response) => {
+  const studentId = parseId(request.params.studentId);
+
+  if (!studentId) {
+    return response.status(400).json({ success: false, message: "Invalid student ID." });
+  }
+
+  const student = db
+    .prepare("SELECT id, full_name, email FROM users WHERE id = ? AND role = 'student'")
+    .get(studentId);
+
+  if (!student) {
+    return response.status(404).json({ success: false, message: "Student not found." });
+  }
+
+  const pantun = db
+    .prepare(`
+      SELECT p.id, p.title, p.line_1, p.line_2, p.line_3, p.line_4, p.rhyme_pattern, p.status,
+             p.score, p.feedback, p.submitted_at, p.reviewed_at,
+             a.title AS activity_title, ${LATE_SQL} AS is_late
+      FROM pantun_drafts p
+      LEFT JOIN activities a ON a.id = p.activity_id
+      WHERE p.student_id = ? AND p.status IN ('submitted', 'reviewed')
+      ORDER BY COALESCE(p.submitted_at, p.updated_at) DESC
+    `)
+    .all(studentId);
+
+  response.json({ success: true, student, pantun });
 });
 
 // ---------- Dashboards ----------
@@ -621,7 +947,8 @@ function adminUserRow(userId) {
   return db
     .prepare(`
       SELECT u.id, u.full_name, u.email, u.role, u.is_active,
-             (SELECT COUNT(*) FROM pantun_drafts p WHERE p.student_id = u.id) AS pantun_count
+             (SELECT COUNT(*) FROM pantun_drafts p WHERE p.student_id = u.id) AS pantun_count,
+             (SELECT COUNT(*) FROM activities a WHERE a.lecturer_id = u.id) AS activity_count
       FROM users u
       WHERE u.id = ?
     `)
@@ -677,7 +1004,8 @@ app.get("/api/admin/users", requireAuth("admin"), (request, response) => {
   const users = db
     .prepare(`
       SELECT u.id, u.full_name, u.email, u.role, u.is_active,
-             (SELECT COUNT(*) FROM pantun_drafts p WHERE p.student_id = u.id) AS pantun_count
+             (SELECT COUNT(*) FROM pantun_drafts p WHERE p.student_id = u.id) AS pantun_count,
+             (SELECT COUNT(*) FROM activities a WHERE a.lecturer_id = u.id) AS activity_count
       FROM users u
       ORDER BY u.role, u.full_name
     `)
@@ -845,7 +1173,7 @@ app.patch("/api/admin/users/:userId/status", requireAuth("admin"), (request, res
   });
 });
 
-// Delete only users with no pantun records (otherwise deactivate).
+// Delete only users with no pantun or activities (otherwise deactivate).
 app.delete("/api/admin/users/:userId", requireAuth("admin"), (request, response) => {
   const userId = readUserId(request, response);
   if (userId === null) return;
@@ -857,10 +1185,10 @@ app.delete("/api/admin/users/:userId", requireAuth("admin"), (request, response)
   if (userId === request.user.id) {
     return response.status(400).json({ success: false, message: "You cannot delete your own account." });
   }
-  if (existing.pantun_count > 0) {
+  if (existing.pantun_count > 0 || existing.activity_count > 0) {
     return response.status(400).json({
       success: false,
-      message: "This user has pantun records. Deactivate the account instead.",
+      message: "This user has pantun or activity records. Deactivate the account instead.",
     });
   }
 
@@ -907,61 +1235,7 @@ app.get("/api/admin/audit-logs", requireAuth("admin"), (request, response) => {
 
   response.json({ success: true, logs, actions });
 });
-// ---------- Lecturer: students ----------
-app.get("/api/lecturer/students", requireAuth("lecturer"), (request, response) => {
-  const students = db
-    .prepare(`
-      SELECT u.id, u.full_name, u.email, u.is_active,
-             SUM(CASE WHEN p.status = 'draft' THEN 1 ELSE 0 END) AS drafts,
-             SUM(CASE WHEN p.status = 'submitted' THEN 1 ELSE 0 END) AS awaiting,
-             SUM(CASE WHEN p.status = 'reviewed' THEN 1 ELSE 0 END) AS reviewed,
-             ROUND(AVG(CASE WHEN p.status = 'reviewed' THEN p.score END), 1) AS average_score,
-             MAX(p.updated_at) AS last_activity
-      FROM users u
-      LEFT JOIN pantun_drafts p ON p.student_id = u.id
-      WHERE u.role = 'student'
-      GROUP BY u.id
-      ORDER BY u.full_name
-    `)
-    .all()
-    .map((row) => ({
-      ...row,
-      drafts: row.drafts ?? 0,
-      awaiting: row.awaiting ?? 0,
-      reviewed: row.reviewed ?? 0,
-    }));
 
-  response.json({ success: true, students });
-});
-
-// Only submitted/reviewed pantun. Drafts stay private to the student.
-app.get("/api/lecturer/students/:studentId/pantun", requireAuth("lecturer"), (request, response) => {
-  const studentId = parseId(request.params.studentId);
-
-  if (!studentId) {
-    return response.status(400).json({ success: false, message: "Invalid student ID." });
-  }
-
-  const student = db
-    .prepare("SELECT id, full_name, email FROM users WHERE id = ? AND role = 'student'")
-    .get(studentId);
-
-  if (!student) {
-    return response.status(404).json({ success: false, message: "Student not found." });
-  }
-
-  const pantun = db
-    .prepare(`
-      SELECT id, title, line_1, line_2, line_3, line_4, rhyme_pattern, status,
-             score, feedback, submitted_at, reviewed_at
-      FROM pantun_drafts
-      WHERE student_id = ? AND status IN ('submitted', 'reviewed')
-      ORDER BY COALESCE(submitted_at, updated_at) DESC
-    `)
-    .all(studentId);
-
-  response.json({ success: true, student, pantun });
-});
 app.listen(PORT, () => {
   console.log(`PantunLingo backend running at http://localhost:${PORT}`);
   console.log(`Database file: ${databasePath}`);

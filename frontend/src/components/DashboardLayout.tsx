@@ -20,6 +20,7 @@ type DashboardLayoutProps = {
 
 const studentMenu: MenuItem[] = [
   { label: "Dashboard", to: "/student" },
+  { label: "Activities", to: "/student/activities" },
   { label: "Write Pantun", to: "/student/write-pantun" },
   { label: "My Drafts", to: "/student/drafts" },
   { label: "Submissions", to: "/student/submissions" },
@@ -27,7 +28,7 @@ const studentMenu: MenuItem[] = [
 
 const lecturerMenu: MenuItem[] = [
   { label: "Dashboard", to: "/lecturer" },
-  { label: "Activities" },
+  { label: "Activities", to: "/lecturer/activities" },
   { label: "Review Submissions", to: "/lecturer/review" },
   { label: "Students", to: "/lecturer/students" },
 ];

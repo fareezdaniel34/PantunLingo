@@ -7,10 +7,14 @@ import StudentDashboard from "./pages/StudentDashboard";
 import StudentPantunEditor from "./pages/StudentPantunEditor";
 import StudentDrafts from "./pages/StudentDrafts";
 import StudentSubmissions from "./pages/StudentSubmissions";
+import StudentActivities from "./pages/StudentActivities";
+
 
 import LecturerDashboard from "./pages/LecturerDashboard";
 import LecturerReviewSubmissions from "./pages/LecturerReviewSubmissions";
 import LecturerStudents from "./pages/LecturerStudents";
+import LecturerActivities from "./pages/LecturerActivities";
+
 
 import AdminDashboard from "./pages/AdminDashboard";
 import AdminUsers from "./pages/AdminUsers";
@@ -27,6 +31,7 @@ function App() {
         <Route path="/student/write-pantun" element={<StudentPantunEditor />} />
         <Route path="/student/drafts" element={<StudentDrafts />} />
         <Route path="/student/submissions" element={<StudentSubmissions />} />
+        <Route path="/student/activities" element={<StudentActivities />} />
       </Route>
 
       {/* Lecturer only */}
@@ -34,6 +39,7 @@ function App() {
         <Route path="/lecturer" element={<LecturerDashboard />} />
         <Route path="/lecturer/review" element={<LecturerReviewSubmissions />} />
         <Route path="/lecturer/students" element={<LecturerStudents />} />
+        <Route path="/lecturer/activities" element={<LecturerActivities />} />
       </Route>
 
       {/* Admin only */}
