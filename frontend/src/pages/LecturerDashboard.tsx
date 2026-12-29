@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import DashboardLayout from "../components/DashboardLayout";
-import { apiFetch } from "../auth";
+import { checkPantun, useRubric } from "../components/pantunCheck";
+import type { Rubric } from "../components/pantunCheck";
+import { apiFetch, getUser } from "../auth";
 
 type Stats = {
   awaiting: number;
@@ -18,6 +20,41 @@ type AwaitingItem = {
   updated_at: string;
   student_name: string;
 };
+
+type Submission = {
+  id: number;
+  line_1: string;
+  line_2: string;
+  line_3: string;
+  line_4: string;
+  class_name: string | null;
+};
+
+const MISTAKES = [
+  "Lines 1 and 3 do not rhyme",
+  "Lines 2 and 4 do not rhyme",
+  "Same rhyme on all lines (AAAA)",
+  "Has a line that is too short",
+  "Has a line that is too long",
+];
+
+// One true/false per item in MISTAKES, in the same order.
+function findMistakes(item: Submission, rubric: Rubric) {
+  const { endings, syllables } = checkPantun(
+    [item.line_1, item.line_2, item.line_3, item.line_4],
+    rubric,
+  );
+  const aMatch = endings[0] === endings[2];
+  const bMatch = endings[1] === endings[3];
+
+  return [
+    !aMatch,
+    !bMatch,
+    aMatch && bMatch && endings[0] === endings[1],
+    syllables.some((count) => count < rubric.minSyllables),
+    syllables.some((count) => count > rubric.maxSyllables),
+  ];
+}
 
 function formatDate(dateValue: string | null) {
   if (!dateValue) {
@@ -37,27 +74,38 @@ function formatDate(dateValue: string | null) {
 }
 
 function LecturerDashboard() {
+  const me = getUser();
+  const rubric = useRubric();
   const [stats, setStats] = useState<Stats | null>(null);
   const [awaitingList, setAwaitingList] = useState<AwaitingItem[]>([]);
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [className, setClassName] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
 
   useEffect(() => {
-    async function loadStats() {
+    async function loadDashboard() {
       try {
         setIsLoading(true);
         setErrorMessage("");
 
-        const response = await apiFetch("/api/lecturer/stats");
-        const data = await response.json();
+        const [statsResponse, submissionsResponse] = await Promise.all([
+          apiFetch("/api/lecturer/stats"),
+          apiFetch("/api/lecturer/submissions"),
+        ]);
+        const statsData = await statsResponse.json();
+        const submissionsData = await submissionsResponse.json();
 
-        if (!response.ok) {
-          setErrorMessage(data.message || "Unable to load the dashboard.");
+        if (!statsResponse.ok || !submissionsResponse.ok) {
+          setErrorMessage(
+            statsData.message || submissionsData.message || "Unable to load the dashboard.",
+          );
           return;
         }
 
-        setStats(data.stats);
-        setAwaitingList(data.awaitingList);
+        setStats(statsData.stats);
+        setAwaitingList(statsData.awaitingList);
+        setSubmissions(submissionsData.submissions);
       } catch {
         setErrorMessage(
           "Unable to connect to the backend. Make sure the backend server is running on port 5000.",
@@ -67,7 +115,7 @@ function LecturerDashboard() {
       }
     }
 
-    loadStats();
+    loadDashboard();
   }, []);
 
   const cards = [
@@ -81,10 +129,23 @@ function LecturerDashboard() {
     },
   ];
 
+  const classNames = Array.from(
+    new Set(submissions.flatMap((item) => (item.class_name ? [item.class_name] : []))),
+  ).sort();
+  const results = submissions
+    .filter((item) => !className || item.class_name === className)
+    .map((item) => findMistakes(item, rubric));
+  const total = results.length;
+  const noMistakes = results.filter((result) => !result.includes(true)).length;
+  const bars = MISTAKES.map((label, index) => {
+    const count = results.filter((result) => result[index]).length;
+    return { label, count, percent: total ? Math.round((count / total) * 100) : 0 };
+  }).sort((a, b) => b.count - a.count);
+
   return (
     <DashboardLayout
       role="Lecturer"
-      name="Dr. Lecturer"
+      name={me?.fullName ?? "Lecturer"}
       title="Dashboard"
       description="Overview of student submissions and your review progress."
       activeMenu="Dashboard"
@@ -106,6 +167,57 @@ function LecturerDashboard() {
         ))}
       </div>
 
+      {!isLoading && !errorMessage && (
+        <section className="mt-6 rounded-2xl bg-white p-6 shadow-sm">
+          <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900">Common mistakes</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Submitted pantun with each mistake. One pantun can have more than one.
+              </p>
+            </div>
+            <select
+              aria-label="Filter common mistakes by class"
+              value={className}
+              onChange={(event) => setClassName(event.target.value)}
+              className="w-fit rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 outline-none focus:border-violet-500"
+            >
+              <option value="">All classes</option>
+              {classNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {total === 0 ? (
+            <p className="py-10 text-center text-slate-600">No submitted pantun yet.</p>
+          ) : (
+            <>
+              <ul className="mt-5 space-y-4">
+                {bars.map((bar) => (
+                  <li key={bar.label} title={`${bar.label}: ${bar.count} of ${total} pantun`}>
+                    <div className="flex justify-between gap-4 text-sm">
+                      <span className="font-semibold text-slate-700">{bar.label}</span>
+                      <span className="text-slate-600">
+                        {bar.count} of {total} ({bar.percent}%)
+                      </span>
+                    </div>
+                    <div className="mt-1 h-3 rounded-r bg-slate-100">
+                      <div className="h-3 rounded-r bg-violet-600" style={{ width: `${bar.percent}%` }} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-5 text-sm text-slate-600">
+                {noMistakes} of {total} pantun have none of these mistakes.
+              </p>
+            </>
+          )}
+        </section>
+      )}
+
       <section className="mt-6 rounded-2xl bg-white p-6 shadow-sm">
         <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -124,7 +236,7 @@ function LecturerDashboard() {
           </Link>
         </div>
 
-        {!isLoading && awaitingList.length === 0 && (
+        {!isLoading && !errorMessage && awaitingList.length === 0 && (
           <p className="py-10 text-center text-slate-600">
             All caught up. No pantun is waiting for review.
           </p>
