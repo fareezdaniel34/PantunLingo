@@ -13,6 +13,25 @@ type ActivityInfo = {
   is_open: number;
 };
 
+// Keep these lists the same as in backend/server.js.
+const THEMES = ["Alam", "Nasihat", "Budi", "Kasih Sayang", "Pendidikan", "Budaya", "Jenaka"];
+const LEVELS = [
+  { value: "Beginner", help: "Hints for every line and live feedback." },
+  { value: "Intermediate", help: "Live feedback without hints." },
+  { value: "Advanced", help: "Write on your own, then click Check Pantun." },
+];
+
+function getHint(index: number, endings: string[]) {
+  if (index === 0) return "Set the scene with nature or daily life.";
+  if (index === 1) return "Continue the scene. Use a different ending from line 1.";
+
+  const target = endings[index - 2];
+  const start = index === 2 ? "Start your message." : "Finish your message.";
+  return target === "-"
+    ? `${start} It must rhyme with line ${index - 1}.`
+    : `${start} End with a word that rhymes with "-${target}", like line ${index - 1}.`;
+}
+
 function formatDue(value: string | null) {
   if (!value) return "No due date";
   return new Date(value + "T00:00:00").toLocaleDateString("en-MY", {
@@ -49,6 +68,9 @@ function StudentPantunEditor() {
 
   const [title, setTitle] = useState("");
   const [lines, setLines] = useState(["", "", "", ""]);
+  const [theme, setTheme] = useState("");
+  const [level, setLevel] = useState("Beginner");
+  const [isChecked, setIsChecked] = useState(false);
   const [message, setMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [isLoadingDraft, setIsLoadingDraft] = useState(Boolean(draftId));
@@ -59,6 +81,7 @@ function StudentPantunEditor() {
   const rhymeLabels = getRhymeLabels(endings);
   const allLinesCompleted = lines.every((line) => line.trim().length > 0);
   const followsAbabPattern = rhymeLabels.join("-") === "A-B-A-B";
+  const showFeedback = level !== "Advanced" || isChecked || isLocked;
 
   // Plain "Write Pantun" always starts with a blank editor.
   useEffect(() => {
@@ -68,6 +91,9 @@ function StudentPantunEditor() {
 
     setTitle("");
     setLines(["", "", "", ""]);
+    setTheme("");
+    setLevel("Beginner");
+    setIsChecked(false);
     setMessage("");
     setActivity(null);
     setIsLocked(false);
@@ -96,6 +122,8 @@ function StudentPantunEditor() {
 
         setTitle(draft.title);
         setLines([draft.line_1, draft.line_2, draft.line_3, draft.line_4]);
+        setTheme(draft.theme ?? "");
+        setLevel(draft.level ?? "Beginner");
 
         if (draft.activity_id) {
           setActivity({
@@ -198,7 +226,18 @@ function StudentPantunEditor() {
     const updatedLines = [...lines];
     updatedLines[index] = value;
     setLines(updatedLines);
+    setIsChecked(false);
     setMessage("");
+  }
+
+  function handleCheck() {
+    if (!allLinesCompleted) {
+      setMessage("Please complete all four pantun lines before checking.");
+      return;
+    }
+
+    setMessage("");
+    setIsChecked(true);
   }
 
   async function handleSaveDraft() {
@@ -235,6 +274,8 @@ function StudentPantunEditor() {
             line3: lines[2],
             line4: lines[3],
             rhymePattern,
+            theme: activity ? null : theme,
+            level,
             ...(isEditing ? {} : { activityId: activity?.id ?? null }),
           }),
         },
@@ -269,6 +310,7 @@ function StudentPantunEditor() {
   function handleClear() {
     setTitle("");
     setLines(["", "", "", ""]);
+    setIsChecked(false);
     setMessage("");
   }
 
@@ -283,7 +325,7 @@ function StudentPantunEditor() {
       description={
         draftId
           ? "Update your saved pantun draft and save the changes to the database."
-          : "Write a four-line pantun and get instant feedback on its structure, rhyme and syllables."
+          : "Write a four-line pantun and get feedback on its structure, rhyme and syllables."
       }
       activeMenu={activity ? "Activities" : "Write Pantun"}
     >
@@ -341,6 +383,66 @@ function StudentPantunEditor() {
             </span>
           </div>
 
+          <div className="mt-7 grid gap-5 sm:grid-cols-2">
+            {!activity && (
+              <div>
+                <label
+                  htmlFor="pantun-theme"
+                  className="text-sm font-semibold text-slate-700"
+                >
+                  Theme
+                </label>
+                <select
+                  id="pantun-theme"
+                  value={theme}
+                  disabled={isLocked}
+                  onChange={(event) => {
+                    setTheme(event.target.value);
+                    setMessage("");
+                  }}
+                  className={inputClass}
+                >
+                  <option value="">No theme</option>
+                  {THEMES.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="pantun-level"
+                className="text-sm font-semibold text-slate-700"
+              >
+                Learning Level
+              </label>
+              <select
+                id="pantun-level"
+                value={level}
+                disabled={isLocked}
+                aria-describedby="pantun-level-help"
+                onChange={(event) => {
+                  setLevel(event.target.value);
+                  setIsChecked(false);
+                  setMessage("");
+                }}
+                className={inputClass}
+              >
+                {LEVELS.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.value}
+                  </option>
+                ))}
+              </select>
+              <p id="pantun-level-help" className="mt-2 text-sm text-slate-500">
+                {LEVELS.find((item) => item.value === level)?.help}
+              </p>
+            </div>
+          </div>
+
           <div className="mt-7">
             <label
               htmlFor="pantun-title"
@@ -377,18 +479,26 @@ function StudentPantunEditor() {
                     </span>
                   </label>
 
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`rounded-full px-3 py-1 text-xs font-bold ${labelColor(rhymeLabels[index])}`}
-                    >
-                      Rhyme: {rhymeLabels[index] || "-"}
-                    </span>
+                  {showFeedback && (
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-bold ${labelColor(rhymeLabels[index])}`}
+                      >
+                        Rhyme: {rhymeLabels[index] || "-"}
+                      </span>
 
-                    <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-600">
-                      Ending: {endings[index]}
-                    </span>
-                  </div>
+                      <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-600">
+                        Ending: {endings[index]}
+                      </span>
+                    </div>
+                  )}
                 </div>
+
+                {level === "Beginner" && !isLocked && (
+                  <p className="mt-1 text-sm text-violet-700">
+                    {getHint(index, endings)}
+                  </p>
+                )}
 
                 <textarea
                   id={`pantun-line-${index}`}
@@ -419,6 +529,16 @@ function StudentPantunEditor() {
               Clear
             </button>
 
+            {!showFeedback && (
+              <button
+                type="button"
+                onClick={handleCheck}
+                className="rounded-xl border border-violet-300 px-5 py-3 font-bold text-violet-700 transition hover:bg-violet-50"
+              >
+                Check Pantun
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleSaveDraft}
@@ -437,38 +557,50 @@ function StudentPantunEditor() {
         </section>
 
         <aside className="space-y-6">
-          <section className="rounded-2xl bg-white p-6 shadow-sm">
-            <h2 className="text-lg font-bold text-slate-900">Rhyme Pattern</h2>
+          {showFeedback ? (
+            <>
+              <section className="rounded-2xl bg-white p-6 shadow-sm">
+                <h2 className="text-lg font-bold text-slate-900">Rhyme Pattern</h2>
 
-            <div className="mt-4 flex flex-wrap gap-2">
-              {rhymeLabels.map((label, index) => (
-                <span
-                  key={index}
-                  className={`rounded-lg px-3 py-2 text-sm font-bold ${labelColor(label)}`}
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {rhymeLabels.map((label, index) => (
+                    <span
+                      key={index}
+                      className={`rounded-lg px-3 py-2 text-sm font-bold ${labelColor(label)}`}
+                    >
+                      Line {index + 1}: {label || "-"}
+                    </span>
+                  ))}
+                </div>
+
+                <p
+                  className={`mt-4 rounded-xl p-3 text-sm font-semibold ${
+                    !allLinesCompleted
+                      ? "bg-slate-50 text-slate-600"
+                      : followsAbabPattern
+                        ? "bg-emerald-50 text-emerald-800"
+                        : "bg-amber-50 text-amber-800"
+                  }`}
                 >
-                  Line {index + 1}: {label || "-"}
-                </span>
-              ))}
-            </div>
+                  {!allLinesCompleted
+                    ? "Write all four lines to check the pattern."
+                    : followsAbabPattern
+                      ? "A-B-A-B pattern detected."
+                      : "Not A-B-A-B yet. See the tips below."}
+                </p>
+              </section>
 
-            <p
-              className={`mt-4 rounded-xl p-3 text-sm font-semibold ${
-                !allLinesCompleted
-                  ? "bg-slate-50 text-slate-600"
-                  : followsAbabPattern
-                    ? "bg-emerald-50 text-emerald-800"
-                    : "bg-amber-50 text-amber-800"
-              }`}
-            >
-              {!allLinesCompleted
-                ? "Write all four lines to check the pattern."
-                : followsAbabPattern
-                  ? "A-B-A-B pattern detected."
-                  : "Not A-B-A-B yet. See the tips below."}
-            </p>
-          </section>
-
-          <PantunCheck lines={lines} />
+              <PantunCheck lines={lines} />
+            </>
+          ) : (
+            <section className="rounded-2xl bg-white p-6 shadow-sm">
+              <h2 className="text-lg font-bold text-slate-900">Pantun Check</h2>
+              <p className="mt-2 text-sm leading-6 text-slate-600">
+                Feedback is hidden at Advanced level. Finish all four lines, then
+                click Check Pantun.
+              </p>
+            </section>
+          )}
 
           {draftId && (
             <Link

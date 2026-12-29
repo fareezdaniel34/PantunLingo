@@ -115,6 +115,20 @@ addColumnIfMissing("pantun_drafts", "score", "INTEGER");
 addColumnIfMissing("pantun_drafts", "submitted_at", "TEXT");
 addColumnIfMissing("pantun_drafts", "reviewed_at", "TEXT");
 addColumnIfMissing("pantun_drafts", "activity_id", "INTEGER"); // NULL = free writing
+addColumnIfMissing("pantun_drafts", "theme", "TEXT"); // free writing only; activities have their own theme
+addColumnIfMissing("pantun_drafts", "level", "TEXT");
+
+// Keep these lists the same as in StudentPantunEditor.tsx.
+const THEMES = ["Alam", "Nasihat", "Budi", "Kasih Sayang", "Pendidikan", "Budaya", "Jenaka"];
+const LEVELS = ["Beginner", "Intermediate", "Advanced"];
+
+function saveThemeLevel(draftId, body) {
+  db.prepare("UPDATE pantun_drafts SET theme = ?, level = ? WHERE id = ?").run(
+    THEMES.includes(body.theme) ? body.theme : null,
+    LEVELS.includes(body.level) ? body.level : null,
+    draftId,
+  );
+}
 
 // ---------- Demo accounts (development only) ----------
 const demoUsers = [
@@ -372,7 +386,7 @@ app.post("/api/drafts", requireAuth("student"), (request, response) => {
       rhymePattern.trim(),
       activityId,
     );
-
+  saveThemeLevel(result.lastInsertRowid, request.body);
   const draft = db
     .prepare("SELECT * FROM pantun_drafts WHERE id = ?")
     .get(result.lastInsertRowid);
@@ -454,7 +468,7 @@ app.put("/api/drafts/:draftId", requireAuth("student"), (request, response) => {
     rhymePattern.trim(),
     draftId,
   );
-
+  saveThemeLevel(draftId, request.body);
   const draft = db.prepare("SELECT * FROM pantun_drafts WHERE id = ?").get(draftId);
   logAction(request.user, "DRAFT_UPDATE", `Updated draft "${draft.title}" (#${draftId})`);
   response.json({ success: true, message: "Draft updated successfully.", draft });
