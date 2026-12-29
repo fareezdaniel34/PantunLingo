@@ -33,7 +33,7 @@ const studentMenu: MenuItem[] = [
 ];
 
 const lecturerMenu: MenuItem[] = [
-  { label: "Dashboard", to: "/lecturer" },
+  { label: "Rubric", to: "/lecturer/rubric" },
   { label: "Classes", to: "/lecturer/classes" },
   { label: "Activities", to: "/lecturer/activities" },
   { label: "Review Submissions", to: "/lecturer/review" },

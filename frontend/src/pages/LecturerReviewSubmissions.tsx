@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import DashboardLayout from "../components/DashboardLayout";
-import { apiFetch } from "../auth";
+import { checkPantun, useRubric } from "../components/pantunCheck";
+import { apiFetch, getUser } from "../auth";
 
 type Submission = {
   id: number;
@@ -18,6 +19,9 @@ type Submission = {
   updated_at: string;
   student_name: string;
   student_email: string;
+  class_name: string | null;
+  activity_title: string | null;
+  is_late: number;
 };
 
 type Filter = "all" | "submitted" | "reviewed";
@@ -40,6 +44,8 @@ function formatDate(dateValue: string | null) {
 }
 
 function LecturerReviewSubmissions() {
+  const me = getUser();
+  const rubric = useRubric();
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
@@ -160,10 +166,17 @@ function LecturerReviewSubmissions() {
     { value: "all", label: `All (${submissions.length})` },
   ];
 
+  const check = selected
+    ? checkPantun(
+        [selected.line_1, selected.line_2, selected.line_3, selected.line_4],
+        rubric,
+      )
+    : null;
+
   return (
     <DashboardLayout
       role="Lecturer"
-      name="Dr. Lecturer"
+      name={me?.fullName ?? "Lecturer"}
       title="Review Submissions"
       description="Read submitted pantun, give a score and write feedback for each student."
       activeMenu="Review Submissions"
@@ -244,14 +257,24 @@ function LecturerReviewSubmissions() {
                         >
                           {isReviewed ? "Reviewed" : "Awaiting review"}
                         </span>
+                        {item.is_late === 1 && (
+                          <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-bold text-red-700">
+                            Late
+                          </span>
+                        )}
                       </div>
                       <p className="mt-2 text-sm text-slate-500">
                         By{" "}
                         <span className="font-semibold text-slate-700">
                           {item.student_name}
-                        </span>{" "}
-                        · Submitted{" "}
+                        </span>
+                        {item.class_name && ` (${item.class_name})`} · Submitted{" "}
                         {formatDate(item.submitted_at ?? item.updated_at)}
+                      </p>
+                      <p className="mt-1 text-sm text-slate-500">
+                        {item.activity_title
+                          ? `Activity: ${item.activity_title}`
+                          : "Free writing"}
                       </p>
                     </div>
 
@@ -298,7 +321,7 @@ function LecturerReviewSubmissions() {
         )}
       </section>
 
-      {selected && (
+      {selected && check && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-5">
           <section
             role="dialog"
@@ -326,11 +349,41 @@ function LecturerReviewSubmissions() {
               <p className="mt-1">{selected.line_4}</p>
             </div>
 
+            <div className="mt-5 rounded-xl border border-slate-200 p-4">
+              <div className="flex items-center justify-between gap-3">
+                <p className="font-bold text-slate-900">
+                  Automatic score: {check.total}/100
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setScore(String(check.total))}
+                  className="rounded-xl border border-violet-300 px-4 py-2 text-sm font-bold text-violet-700 transition hover:bg-violet-50"
+                >
+                  Use this score
+                </button>
+              </div>
+              <p className="mt-2 text-sm text-slate-600">
+                Structure {check.structure}/{rubric.structure} · Rhyme{" "}
+                {check.rhyme}/{rubric.rhyme} · Syllables {check.syllable}/
+                {rubric.syllable}
+              </p>
+              {check.tips.length > 0 && (
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600">
+                  {check.tips.map((tip) => (
+                    <li key={tip}>{tip}</li>
+                  ))}
+                </ul>
+              )}
+              <p className="mt-2 text-xs text-slate-400">
+                Meaning and language are not checked automatically.
+              </p>
+            </div>
+
             <label
               htmlFor="review-score"
               className="mt-6 block text-sm font-semibold text-slate-700"
             >
-              Score (0 to 100)
+              Final score (0 to 100)
             </label>
             <input
               id="review-score"
@@ -341,6 +394,11 @@ function LecturerReviewSubmissions() {
               onChange={(event) => setScore(event.target.value)}
               className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-violet-600 focus:ring-4 focus:ring-violet-100"
             />
+            {score.trim() !== "" && Number(score) !== check.total && (
+              <p className="mt-2 text-sm font-semibold text-amber-700">
+                Your score replaces the automatic score of {check.total}.
+              </p>
+            )}
 
             <label
               htmlFor="review-feedback"

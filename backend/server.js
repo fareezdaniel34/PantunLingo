@@ -1751,6 +1751,98 @@ app.get("/api/drafts/:draftId/versions", requireAuth("student"), (request, respo
 
   response.json({ success: true, draft, versions });
 });
+// ---------- Rubric ----------
+// One rubric per lecturer. No row = default rubric.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS rubrics (
+    lecturer_id INTEGER PRIMARY KEY,
+    structure INTEGER NOT NULL,
+    rhyme INTEGER NOT NULL,
+    syllable INTEGER NOT NULL,
+    min_syllables INTEGER NOT NULL,
+    max_syllables INTEGER NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (lecturer_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+`);
+
+const DEFAULT_RUBRIC = {
+  structure: 20,
+  rhyme: 40,
+  syllable: 40,
+  minSyllables: 8,
+  maxSyllables: 12,
+  lecturerName: null,
+};
+
+function getRubric(lecturerId) {
+  return (
+    db
+      .prepare(`
+        SELECT r.structure, r.rhyme, r.syllable,
+               r.min_syllables AS minSyllables, r.max_syllables AS maxSyllables,
+               u.full_name AS lecturerName
+        FROM rubrics r
+        JOIN users u ON u.id = r.lecturer_id
+        WHERE r.lecturer_id = ?
+      `)
+      .get(lecturerId) ?? DEFAULT_RUBRIC
+  );
+}
+
+// Lecturers get their own rubric. Students get their class lecturer's rubric.
+app.get("/api/rubric", requireAuth("student", "lecturer"), (request, response) => {
+  const lecturerId =
+    request.user.role === "lecturer"
+      ? request.user.id
+      : db.prepare("SELECT lecturer_id FROM classes WHERE id = ?").get(request.user.class_id)?.lecturer_id;
+
+  response.json({ success: true, rubric: getRubric(lecturerId ?? null) });
+});
+
+app.put("/api/lecturer/rubric", requireAuth("lecturer"), (request, response) => {
+  const { structure, rhyme, syllable, minSyllables, maxSyllables } = request.body;
+  const marks = [structure, rhyme, syllable];
+
+  if (!marks.every((n) => Number.isInteger(n) && n >= 0 && n <= 100)) {
+    return response.status(400).json({ success: false, message: "Marks must be whole numbers from 0 to 100." });
+  }
+  if (structure + rhyme + syllable !== 100) {
+    return response.status(400).json({ success: false, message: "Marks must total 100." });
+  }
+  if (
+    !Number.isInteger(minSyllables) ||
+    !Number.isInteger(maxSyllables) ||
+    minSyllables < 1 ||
+    maxSyllables > 30 ||
+    minSyllables > maxSyllables
+  ) {
+    return response.status(400).json({
+      success: false,
+      message: "Syllable range must be between 1 and 30, with the minimum not above the maximum.",
+    });
+  }
+
+  db.prepare(`
+    INSERT INTO rubrics (lecturer_id, structure, rhyme, syllable, min_syllables, max_syllables)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(lecturer_id) DO UPDATE SET
+      structure = excluded.structure,
+      rhyme = excluded.rhyme,
+      syllable = excluded.syllable,
+      min_syllables = excluded.min_syllables,
+      max_syllables = excluded.max_syllables,
+      updated_at = CURRENT_TIMESTAMP
+  `).run(request.user.id, structure, rhyme, syllable, minSyllables, maxSyllables);
+
+  logAction(
+    request.user,
+    "RUBRIC_UPDATE",
+    `Rubric: structure ${structure}, rhyme ${rhyme}, syllables ${syllable}, range ${minSyllables}-${maxSyllables}`,
+  );
+  response.json({ success: true, message: "Rubric saved.", rubric: getRubric(request.user.id) });
+});
 app.listen(PORT, () => {
   console.log(`PantunLingo backend running at http://localhost:${PORT}`);
   console.log(`Database file: ${databasePath}`);

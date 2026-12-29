@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import DashboardLayout from "../components/DashboardLayout";
-import { checkPantun } from "../components/pantunCheck";
+import { checkPantun, useRubric } from "../components/pantunCheck";
 import { apiFetch, getUser } from "../auth";
 
 type Version = {
@@ -46,8 +46,7 @@ function ChangedText({ text, other, color }: { text: string; other: string; colo
 
 function StudentDraftHistory() {
   const me = getUser();
-  const { draftId } = useParams();
-  const [versions, setVersions] = useState<Version[]>([]);
+  const { draftId } = useParams(); const rubric = useRubric();  const [versions, setVersions] = useState<Version[]>([]);
   const [draftTitle, setDraftTitle] = useState("");
   const [isDraft, setIsDraft] = useState(false);
   const [leftIndex, setLeftIndex] = useState(0);
@@ -113,7 +112,7 @@ function StudentDraftHistory() {
               ))}
             </select>
           </label>
-          <span className="text-xl font-bold text-violet-700">{checkPantun(getLines(version)).total}/100</span>
+          <span className="text-xl font-bold text-violet-700">{checkPantun(getLines(version), rubric).total}/100</span>
         </div>
 
         <p className="mt-2 text-xs text-slate-400">{formatDateTime(version.created_at)}</p>

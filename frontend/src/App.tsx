@@ -16,6 +16,7 @@ import LecturerReviewSubmissions from "./pages/LecturerReviewSubmissions";
 import LecturerStudents from "./pages/LecturerStudents";
 import LecturerActivities from "./pages/LecturerActivities";
 import LecturerClasses from "./pages/LecturerClasses";
+import LecturerRubric from "./pages/LecturerRubric";
 
 
 import AdminDashboard from "./pages/AdminDashboard";
@@ -44,7 +45,7 @@ function App() {
         <Route path="/lecturer/review" element={<LecturerReviewSubmissions />} />
         <Route path="/lecturer/students" element={<LecturerStudents />} />
         <Route path="/lecturer/activities" element={<LecturerActivities />} />
-        <Route path="/lecturer/classes" element={<LecturerClasses />} />
+        <Route path="/lecturer/rubric" element={<LecturerRubric />} />
       </Route>
 
       {/* Admin only */}

@@ -1,5 +1,44 @@
-const MIN = 8;
-const MAX = 12;
+import { useEffect, useState } from "react";
+import { apiFetch } from "../auth";
+
+export type Rubric = {
+  structure: number;
+  rhyme: number;
+  syllable: number;
+  minSyllables: number;
+  maxSyllables: number;
+  lecturerName: string | null;
+};
+
+export const DEFAULT_RUBRIC: Rubric = {
+  structure: 20,
+  rhyme: 40,
+  syllable: 40,
+  minSyllables: 8,
+  maxSyllables: 12,
+  lecturerName: null,
+};
+
+// Falls back to the standard rubric if it cannot be loaded.
+export function useRubric() {
+  const [rubric, setRubric] = useState<Rubric>(DEFAULT_RUBRIC);
+
+  useEffect(() => {
+    async function loadRubric() {
+      try {
+        const response = await apiFetch("/api/rubric");
+        const data = await response.json();
+        if (response.ok && data.success) setRubric(data.rubric);
+      } catch {
+        console.error("Unable to load the rubric. Using the standard rubric.");
+      }
+    }
+
+    loadRubric();
+  }, []);
+
+  return rubric;
+}
 
 function words(line: string): string[] {
   return line.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").match(/[a-z]+/g) ?? [];
@@ -21,7 +60,8 @@ export function rhymeEnding(line: string) {
   return last.match(/(ai|au|oi|[aeiou])[^aeiou]*$/)?.[0] ?? last;
 }
 
-export function checkPantun(lines: string[]) {
+export function checkPantun(lines: string[], rubric: Rubric = DEFAULT_RUBRIC) {
+  const { minSyllables: min, maxSyllables: max } = rubric;
   const filled = lines.map((line) => words(line).length > 0);
   const syllables = lines.map(countSyllables);
   const endings = lines.map(rhymeEnding);
@@ -29,15 +69,19 @@ export function checkPantun(lines: string[]) {
   const bMatch = filled[1] && filled[3] && endings[1] === endings[3];
   const allSame = aMatch && bMatch && endings[0] === endings[1];
 
-  const structure = filled.filter(Boolean).length * 5;
-  const rhyme = allSame ? 20 : (aMatch ? 20 : 0) + (bMatch ? 20 : 0);
-  const syllable = syllables.filter((n) => n >= MIN && n <= MAX).length * 10;
+  const filledLines = filled.filter(Boolean).length;
+  const rhymePairs = allSame ? 1 : Number(aMatch) + Number(bMatch); // AAAA earns half
+  const goodLines = syllables.filter((n, i) => filled[i] && n >= min && n <= max).length;
+
+  const structure = Math.round((rubric.structure * filledLines) / 4);
+  const rhyme = Math.round((rubric.rhyme * rhymePairs) / 2);
+  const syllable = Math.round((rubric.syllable * goodLines) / 4);
 
   const tips: string[] = [];
   filled.forEach((ok, i) => {
     if (!ok) tips.push(`Line ${i + 1} is empty.`);
-    else if (syllables[i] < MIN) tips.push(`Line ${i + 1} is short. Aim for ${MIN} to ${MAX} syllables.`);
-    else if (syllables[i] > MAX) tips.push(`Line ${i + 1} is long. Aim for ${MIN} to ${MAX} syllables.`);
+    else if (syllables[i] < min) tips.push(`Line ${i + 1} is short. Aim for ${min} to ${max} syllables.`);
+    else if (syllables[i] > max) tips.push(`Line ${i + 1} is long. Aim for ${min} to ${max} syllables.`);
   });
   if (filled[0] && filled[2] && !aMatch) tips.push(`Lines 1 and 3 do not rhyme (-${endings[0]} / -${endings[2]}).`);
   if (filled[1] && filled[3] && !bMatch) tips.push(`Lines 2 and 4 do not rhyme (-${endings[1]} / -${endings[3]}).`);
@@ -47,12 +91,13 @@ export function checkPantun(lines: string[]) {
 }
 
 function PantunCheck({ lines }: { lines: string[] }) {
-  const result = checkPantun(lines);
+  const rubric = useRubric();
+  const result = checkPantun(lines, rubric);
   const scores = [
-    { label: "Structure", value: result.structure, max: 20 },
-    { label: "ABAB rhyme", value: result.rhyme, max: 40 },
-    { label: "Syllables", value: result.syllable, max: 40 },
-  ];
+    { label: "Structure", value: result.structure, max: rubric.structure },
+    { label: "ABAB rhyme", value: result.rhyme, max: rubric.rhyme },
+    { label: "Syllables", value: result.syllable, max: rubric.syllable },
+  ].filter((item) => item.max > 0);
 
   return (
     <section className="rounded-2xl bg-white p-6 shadow-sm">
@@ -60,6 +105,9 @@ function PantunCheck({ lines }: { lines: string[] }) {
         <h2 className="text-lg font-bold text-slate-900">Pantun Check</h2>
         <span className="text-2xl font-bold text-violet-700">{result.total}/100</span>
       </div>
+      <p className="mt-1 text-xs text-slate-400">
+        {rubric.lecturerName ? `Rubric by ${rubric.lecturerName}` : "Standard rubric"}
+      </p>
 
       <div className="mt-4 space-y-3">
         {scores.map((item) => (
