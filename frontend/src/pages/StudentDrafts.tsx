@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import DashboardLayout from "../components/DashboardLayout";
-import { apiFetch } from "../auth";
+import { apiFetch, getUser } from "../auth";
 
 type PantunDraft = {
   id: number;
@@ -13,6 +13,10 @@ type PantunDraft = {
   rhyme_pattern: string;
   status: string;
   created_at: string;
+  activity_id: number | null;
+  activity_title: string | null;
+  activity_due_date: string | null;
+  activity_is_open: number | null;
   updated_at: string;
 };
 
@@ -28,7 +32,11 @@ function formatDate(dateValue: string) {
     timeStyle: "short",
   }).format(date);
 }
-
+// Due dates use Malaysia time (UTC+8), same as the backend.
+function isPastDue(dueDate: string | null) {
+  const today = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return dueDate !== null && dueDate < today;
+}
 function StudentDrafts() {
   const [drafts, setDrafts] = useState<PantunDraft[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -135,7 +143,7 @@ function StudentDrafts() {
 
       setDrafts((currentDrafts) =>
         currentDrafts.map((draft) =>
-          draft.id === draftToSubmit.id ? data.draft : draft,
+          draft.id === draftToSubmit.id ? { ...draft, ...data.draft } : draft,
         ),
       );
 
@@ -160,7 +168,7 @@ function StudentDrafts() {
   return (
     <DashboardLayout
       role="Student"
-      name="Nur Aina"
+      name={getUser()?.fullName ?? "Student"}
       title="My Drafts"
       description="View, edit, delete or submit the pantun drafts you have saved."
       activeMenu="My Drafts"
@@ -277,8 +285,23 @@ function StudentDrafts() {
                         </span>
                       </div>
 
-                      <p className="mt-2 text-sm text-slate-500">
-                        Last saved: {formatDate(draft.updated_at)}
+                                            <p className="mt-1 text-sm text-slate-500">
+                        {draft.activity_id
+                          ? `Activity: ${draft.activity_title}`
+                          : "Free writing"}
+                        {draft.activity_due_date && ` · Due ${draft.activity_due_date}`}
+                        {!isLocked && draft.activity_is_open === 0 ? (
+                          <span className="ml-2 rounded-full bg-slate-200 px-3 py-1 text-xs font-bold text-slate-600">
+                            Closed
+                          </span>
+                        ) : (
+                          !isLocked &&
+                          isPastDue(draft.activity_due_date) && (
+                            <span className="ml-2 rounded-full bg-red-100 px-3 py-1 text-xs font-bold text-red-700">
+                              Past due
+                            </span>
+                          )
+                        )}
                       </p>
                     </div>
 

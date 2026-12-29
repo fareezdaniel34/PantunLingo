@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import DashboardLayout from "../components/DashboardLayout";
-import { apiFetch } from "../auth";
+import { apiFetch, getUser } from "../auth";
 
 type Submission = {
   id: number;
@@ -16,6 +16,8 @@ type Submission = {
   score: number | null;
   submitted_at: string | null;
   reviewed_at: string | null;
+  activity_title: string | null;
+  is_late: number;
   updated_at: string;
 };
 
@@ -111,7 +113,7 @@ function StudentSubmissions() {
   return (
     <DashboardLayout
       role="Student"
-      name="Nur Aina"
+      name={getUser()?.fullName ?? "Student"}
       title="Submissions"
       description="Track the pantun you have submitted and read your lecturer's feedback once it has been reviewed."
       activeMenu="Submissions"
@@ -235,10 +237,14 @@ function StudentSubmissions() {
                           {isReviewed ? "Reviewed" : "Awaiting review"}
                         </span>
                       </div>
-                      <p className="mt-2 text-sm text-slate-500">
-                        Submitted:{" "}
-                        {formatDate(
-                          submission.submitted_at ?? submission.updated_at,
+                      <p className="mt-1 text-sm text-slate-500">
+                        {submission.activity_title
+                          ? `Activity: ${submission.activity_title}`
+                          : "Free writing"}
+                        {submission.is_late === 1 && (
+                          <span className="ml-2 rounded-full bg-red-100 px-3 py-1 text-xs font-bold text-red-700">
+                            Late
+                          </span>
                         )}
                       </p>
                     </div>
