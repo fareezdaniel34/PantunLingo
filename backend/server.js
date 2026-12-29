@@ -1688,7 +1688,69 @@ app.delete("/api/admin/backups/:name", requireAuth("admin"), (request, response)
   logAction(request.user, "BACKUP_DELETE", `Deleted backup ${backup.name}`);
   response.json({ success: true, message: `Backup ${backup.name} deleted.`, backups: listBackups() });
 });
+// ---------- Student: draft history ----------
+// The database saves a version whenever the title or a line changes.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS pantun_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    line_1 TEXT NOT NULL,
+    line_2 TEXT NOT NULL,
+    line_3 TEXT NOT NULL,
+    line_4 TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_versions_draft ON pantun_versions(draft_id);
 
+  CREATE TRIGGER IF NOT EXISTS pantun_version_insert AFTER INSERT ON pantun_drafts
+  BEGIN
+    INSERT INTO pantun_versions (draft_id, title, line_1, line_2, line_3, line_4)
+    VALUES (NEW.id, NEW.title, NEW.line_1, NEW.line_2, NEW.line_3, NEW.line_4);
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS pantun_version_update AFTER UPDATE ON pantun_drafts
+  WHEN OLD.title <> NEW.title OR OLD.line_1 <> NEW.line_1 OR OLD.line_2 <> NEW.line_2
+    OR OLD.line_3 <> NEW.line_3 OR OLD.line_4 <> NEW.line_4
+  BEGIN
+    INSERT INTO pantun_versions (draft_id, title, line_1, line_2, line_3, line_4)
+    VALUES (NEW.id, NEW.title, NEW.line_1, NEW.line_2, NEW.line_3, NEW.line_4);
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS pantun_version_delete AFTER DELETE ON pantun_drafts
+  BEGIN
+    DELETE FROM pantun_versions WHERE draft_id = OLD.id;
+  END;
+
+  INSERT INTO pantun_versions (draft_id, title, line_1, line_2, line_3, line_4, created_at)
+  SELECT id, title, line_1, line_2, line_3, line_4, updated_at
+  FROM pantun_drafts
+  WHERE id NOT IN (SELECT draft_id FROM pantun_versions);
+`);
+
+app.get("/api/drafts/:draftId/versions", requireAuth("student"), (request, response) => {
+  const draftId = parseId(request.params.draftId);
+  const draft = draftId
+    ? db
+        .prepare("SELECT id, title, status FROM pantun_drafts WHERE id = ? AND student_id = ?")
+        .get(draftId, request.user.id)
+    : null;
+
+  if (!draft) {
+    return response.status(404).json({ success: false, message: "Draft not found." });
+  }
+
+  const versions = db
+    .prepare(`
+      SELECT id, title, line_1, line_2, line_3, line_4, created_at
+      FROM pantun_versions
+      WHERE draft_id = ?
+      ORDER BY id
+    `)
+    .all(draftId);
+
+  response.json({ success: true, draft, versions });
+});
 app.listen(PORT, () => {
   console.log(`PantunLingo backend running at http://localhost:${PORT}`);
   console.log(`Database file: ${databasePath}`);

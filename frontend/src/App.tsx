@@ -8,6 +8,7 @@ import StudentPantunEditor from "./pages/StudentPantunEditor";
 import StudentDrafts from "./pages/StudentDrafts";
 import StudentSubmissions from "./pages/StudentSubmissions";
 import StudentActivities from "./pages/StudentActivities";
+import StudentDraftHistory from "./pages/StudentDraftHistory";
 
 
 import LecturerDashboard from "./pages/LecturerDashboard";
@@ -34,6 +35,7 @@ function App() {
         <Route path="/student/drafts" element={<StudentDrafts />} />
         <Route path="/student/submissions" element={<StudentSubmissions />} />
         <Route path="/student/activities" element={<StudentActivities />} />
+        <Route path="/student/drafts/:draftId/history" element={<StudentDraftHistory />} />
       </Route>
 
       {/* Lecturer only */}

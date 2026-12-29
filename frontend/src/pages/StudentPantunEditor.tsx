@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import DashboardLayout from "../components/DashboardLayout";
+import PantunCheck, { rhymeEnding } from "../components/pantunCheck";
 import { apiFetch, getUser } from "../auth";
 
 type ActivityInfo = {
@@ -12,19 +13,6 @@ type ActivityInfo = {
   is_open: number;
 };
 
-function getLineEnding(line: string) {
-  const cleanText = line
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-zA-ZÀ-ÿ]/g, "");
-
-  if (!cleanText) {
-    return "-";
-  }
-
-  return cleanText.slice(-2);
-}
-
 function formatDue(value: string | null) {
   if (!value) return "No due date";
   return new Date(value + "T00:00:00").toLocaleDateString("en-MY", {
@@ -32,6 +20,25 @@ function formatDue(value: string | null) {
     month: "short",
     year: "numeric",
   });
+}
+
+// Same ending = same letter. A new ending gets the next letter.
+function getRhymeLabels(endings: string[]) {
+  const seen: string[] = [];
+
+  return endings.map((ending) => {
+    if (ending === "-") return "";
+    if (!seen.includes(ending)) seen.push(ending);
+    return "ABCD"[seen.indexOf(ending)];
+  });
+}
+
+function labelColor(label: string) {
+  if (label === "A") return "bg-violet-100 text-violet-800";
+  if (label === "B") return "bg-blue-100 text-blue-800";
+  if (label === "C") return "bg-amber-100 text-amber-800";
+  if (label === "D") return "bg-rose-100 text-rose-800";
+  return "bg-slate-100 text-slate-500";
 }
 
 function StudentPantunEditor() {
@@ -48,58 +55,23 @@ function StudentPantunEditor() {
   const [isLocked, setIsLocked] = useState(false);
   const [activity, setActivity] = useState<ActivityInfo | null>(null);
 
-  const endings = lines.map(getLineEnding);
-
-  function getRhymeLabels() {
-    const labels = ["", "", "", ""];
-
-    // Line 1 always begins with rhyme group A.
-    if (endings[0] !== "-") {
-      labels[0] = "A";
-    }
-
-    // Line 2 begins with rhyme group B.
-    if (endings[1] !== "-") {
-      labels[1] = "B";
-    }
-
-    // Line 3 can match A, B, or become C.
-    if (endings[2] !== "-") {
-      if (endings[2] === endings[0]) {
-        labels[2] = "A";
-      } else if (endings[2] === endings[1]) {
-        labels[2] = "B";
-      } else {
-        labels[2] = "C";
-      }
-    }
-
-    // Line 4 can match A, B, C, or become D.
-    if (endings[3] !== "-") {
-      if (endings[3] === endings[0]) {
-        labels[3] = "A";
-      } else if (endings[3] === endings[1]) {
-        labels[3] = "B";
-      } else if (labels[2] === "C" && endings[3] === endings[2]) {
-        labels[3] = "C";
-      } else {
-        labels[3] = "D";
-      }
-    }
-
-    return labels;
-  }
-
-  const rhymeLabels = getRhymeLabels();
-
+  const endings = lines.map((line) => rhymeEnding(line) || "-");
+  const rhymeLabels = getRhymeLabels(endings);
   const allLinesCompleted = lines.every((line) => line.trim().length > 0);
+  const followsAbabPattern = rhymeLabels.join("-") === "A-B-A-B";
 
-  const followsAbabPattern =
-    allLinesCompleted &&
-    endings[0] !== "-" &&
-    endings[1] !== "-" &&
-    endings[0] === endings[2] &&
-    endings[1] === endings[3];
+  // Plain "Write Pantun" always starts with a blank editor.
+  useEffect(() => {
+    if (draftId || activityParam) {
+      return;
+    }
+
+    setTitle("");
+    setLines(["", "", "", ""]);
+    setMessage("");
+    setActivity(null);
+    setIsLocked(false);
+  }, [draftId, activityParam]);
 
   // Load an existing draft (?draftId=...).
   useEffect(() => {
@@ -140,7 +112,9 @@ function StudentPantunEditor() {
 
         if (draft.status !== "draft") {
           setIsLocked(true);
-          setMessage("This pantun has been submitted and can no longer be edited.");
+          setMessage(
+            "This pantun has been submitted and can no longer be edited.",
+          );
         } else if (draft.activity_id && draft.activity_is_open === 0) {
           setIsLocked(true);
           setMessage("This activity has been closed by the lecturer.");
@@ -181,18 +155,25 @@ function StudentPantunEditor() {
 
         if (!found) {
           setIsLocked(true);
-          setMessage("This activity is not available. It may have been closed or removed.");
+          setMessage(
+            "This activity is not available. It may have been closed or removed.",
+          );
           return;
         }
 
         // Already has a pantun for this activity.
         if (found.my_pantun_id) {
           if (found.my_status === "draft") {
-            setSearchParams({ draftId: String(found.my_pantun_id) }, { replace: true });
+            setSearchParams(
+              { draftId: String(found.my_pantun_id) },
+              { replace: true },
+            );
           } else {
             setActivity(found);
             setIsLocked(true);
-            setMessage("You have already submitted a pantun for this activity.");
+            setMessage(
+              "You have already submitted a pantun for this activity.",
+            );
           }
           return;
         }
@@ -228,6 +209,11 @@ function StudentPantunEditor() {
 
     if (!allLinesCompleted) {
       setMessage("Please complete all four pantun lines before saving.");
+      return;
+    }
+
+    if (rhymeLabels.some((label) => !label)) {
+      setMessage("Each pantun line must contain words.");
       return;
     }
 
@@ -297,7 +283,7 @@ function StudentPantunEditor() {
       description={
         draftId
           ? "Update your saved pantun draft and save the changes to the database."
-          : "Write a four-line pantun and review its basic A-B-A-B ending pattern before saving it as a draft."
+          : "Write a four-line pantun and get instant feedback on its structure, rhyme and syllables."
       }
       activeMenu={activity ? "Activities" : "Write Pantun"}
     >
@@ -308,14 +294,20 @@ function StudentPantunEditor() {
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-violet-700">
                 Activity · {activity.theme}
               </p>
-              <h2 className="mt-1 text-lg font-bold text-slate-900">{activity.title}</h2>
+              <h2 className="mt-1 text-lg font-bold text-slate-900">
+                {activity.title}
+              </h2>
             </div>
             <span
               className={`rounded-full px-3 py-1 text-xs font-bold ${
-                activity.is_open ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"
+                activity.is_open
+                  ? "bg-emerald-100 text-emerald-700"
+                  : "bg-slate-200 text-slate-600"
               }`}
             >
-              {activity.is_open ? `Due: ${formatDue(activity.due_date)}` : "Closed"}
+              {activity.is_open
+                ? `Due: ${formatDue(activity.due_date)}`
+                : "Closed"}
             </span>
           </div>
           {activity.instructions && (
@@ -336,10 +328,11 @@ function StudentPantunEditor() {
         <section className="rounded-2xl bg-white p-6 shadow-sm xl:col-span-2 md:p-8">
           <div className="flex flex-col gap-3 border-b border-slate-100 pb-6 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <h2 className="text-2xl font-bold text-slate-900">Pantun Editor</h2>
+              <h2 className="text-2xl font-bold text-slate-900">
+                Pantun Editor
+              </h2>
               <p className="mt-2 leading-6 text-slate-600">
-                Complete each line. The system checks the final two letters as a
-                simple rhyme guide only.
+                Lines 1 and 2 are the pembayang. Lines 3 and 4 are the maksud.
               </p>
             </div>
 
@@ -349,7 +342,10 @@ function StudentPantunEditor() {
           </div>
 
           <div className="mt-7">
-            <label htmlFor="pantun-title" className="text-sm font-semibold text-slate-700">
+            <label
+              htmlFor="pantun-title"
+              className="text-sm font-semibold text-slate-700"
+            >
               Pantun Title
             </label>
 
@@ -375,22 +371,15 @@ function StudentPantunEditor() {
                     htmlFor={`pantun-line-${index}`}
                     className="text-sm font-semibold text-slate-700"
                   >
-                    Line {index + 1}
+                    Line {index + 1}{" "}
+                    <span className="font-normal text-slate-400">
+                      ({index < 2 ? "pembayang" : "maksud"})
+                    </span>
                   </label>
 
                   <div className="flex items-center gap-2">
                     <span
-                      className={`rounded-full px-3 py-1 text-xs font-bold ${
-                        rhymeLabels[index] === "A"
-                          ? "bg-violet-100 text-violet-800"
-                          : rhymeLabels[index] === "B"
-                            ? "bg-blue-100 text-blue-800"
-                            : rhymeLabels[index] === "C"
-                              ? "bg-amber-100 text-amber-800"
-                              : rhymeLabels[index] === "D"
-                                ? "bg-rose-100 text-rose-800"
-                                : "bg-slate-100 text-slate-500"
-                      }`}
+                      className={`rounded-full px-3 py-1 text-xs font-bold ${labelColor(rhymeLabels[index])}`}
                     >
                       Rhyme: {rhymeLabels[index] || "-"}
                     </span>
@@ -449,73 +438,59 @@ function StudentPantunEditor() {
 
         <aside className="space-y-6">
           <section className="rounded-2xl bg-white p-6 shadow-sm">
-            <p className="text-sm font-bold uppercase tracking-[0.18em] text-violet-700">
-              Basic structure check
-            </p>
-
-            <h2 className="mt-3 text-xl font-bold text-slate-900">Rhyme Pattern Check</h2>
+            <h2 className="text-lg font-bold text-slate-900">Rhyme Pattern</h2>
 
             <div className="mt-4 flex flex-wrap gap-2">
               {rhymeLabels.map((label, index) => (
                 <span
                   key={index}
-                  className={`rounded-lg px-3 py-2 text-sm font-bold ${
-                    label === "A"
-                      ? "bg-violet-100 text-violet-800"
-                      : label === "B"
-                        ? "bg-blue-100 text-blue-800"
-                        : label === "C"
-                          ? "bg-amber-100 text-amber-800"
-                          : label === "D"
-                            ? "bg-rose-100 text-rose-800"
-                            : "bg-slate-100 text-slate-500"
-                  }`}
+                  className={`rounded-lg px-3 py-2 text-sm font-bold ${labelColor(label)}`}
                 >
                   Line {index + 1}: {label || "-"}
                 </span>
               ))}
             </div>
 
-            <p className="mt-4 text-sm font-semibold text-slate-700">
-              Detected pattern:{" "}
-              <span className="text-violet-700">
-                {rhymeLabels.every((label) => label) ? rhymeLabels.join("-") : "-"}
-              </span>
+            <p
+              className={`mt-4 rounded-xl p-3 text-sm font-semibold ${
+                !allLinesCompleted
+                  ? "bg-slate-50 text-slate-600"
+                  : followsAbabPattern
+                    ? "bg-emerald-50 text-emerald-800"
+                    : "bg-amber-50 text-amber-800"
+              }`}
+            >
+              {!allLinesCompleted
+                ? "Write all four lines to check the pattern."
+                : followsAbabPattern
+                  ? "A-B-A-B pattern detected."
+                  : "Not A-B-A-B yet. See the tips below."}
             </p>
-
-            {!allLinesCompleted && (
-              <p className="mt-3 leading-6 text-slate-600">
-                Write all four lines to check the suggested pantun rhyme pattern.
-              </p>
-            )}
-
-            {allLinesCompleted && followsAbabPattern && (
-              <div className="mt-4 rounded-xl bg-emerald-50 p-4">
-                <p className="font-bold text-emerald-800">Basic A-B-A-B pattern detected.</p>
-                <p className="mt-2 text-sm leading-6 text-emerald-700">
-                  Line 1 matches line 3, and line 2 matches line 4 based on their final two letters.
-                </p>
-              </div>
-            )}
-
-            {allLinesCompleted && !followsAbabPattern && (
-              <div className="mt-4 rounded-xl bg-amber-50 p-4">
-                <p className="font-bold text-amber-800">Pattern needs review.</p>
-                <p className="mt-2 text-sm leading-6 text-amber-700">
-                  Try making line 1 and line 3 similar at the end, then line 2 and line 4 similar at the end.
-                </p>
-              </div>
-            )}
           </section>
 
-          <section className="rounded-2xl bg-violet-800 p-6 text-white">
-            <p className="text-sm font-bold uppercase tracking-[0.18em] text-violet-200">Reminder</p>
+          <PantunCheck lines={lines} />
 
-            <p className="mt-3 text-lg font-bold">System feedback is only a guide.</p>
+          {draftId && (
+            <Link
+              to={`/student/drafts/${draftId}/history`}
+              className="block rounded-2xl bg-white p-4 text-center text-sm font-bold text-violet-700 shadow-sm hover:bg-violet-50"
+            >
+              View draft history →
+            </Link>
+          )}
+
+          <section className="rounded-2xl bg-violet-800 p-6 text-white">
+            <p className="text-sm font-bold uppercase tracking-[0.18em] text-violet-200">
+              Reminder
+            </p>
+
+            <p className="mt-3 text-lg font-bold">
+              System feedback is only a guide.
+            </p>
 
             <p className="mt-3 text-sm leading-6 text-violet-100">
-              Your lecturer will still evaluate meaning, language quality, creativity and the overall
-              suitability of your pantun.
+              Your lecturer will still evaluate meaning, language quality,
+              creativity and the overall suitability of your pantun.
             </p>
           </section>
         </aside>
