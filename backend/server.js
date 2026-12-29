@@ -1843,6 +1843,41 @@ app.put("/api/lecturer/rubric", requireAuth("lecturer"), (request, response) => 
   );
   response.json({ success: true, message: "Rubric saved.", rubric: getRubric(request.user.id) });
 });
+// ---------- Admin: usage report ----------
+// Counted from the audit logs. Days use Malaysia time (UTC+8).
+app.get("/api/admin/usage", requireAuth("admin"), (request, response) => {
+  const days = Number(request.query.days ?? 7);
+  if (![7, 30, 90].includes(days)) {
+    return response.status(400).json({ success: false, message: "Period must be 7, 30 or 90 days." });
+  }
+
+  const columns = `
+    COUNT(DISTINCT user_id) AS activeUsers,
+    COALESCE(SUM(action = 'LOGIN'), 0) AS logins,
+    COALESCE(SUM(action = 'DRAFT_CREATE'), 0) AS drafts,
+    COALESCE(SUM(action = 'PANTUN_SUBMIT'), 0) AS submissions,
+    COALESCE(SUM(action = 'PANTUN_REVIEW'), 0) AS reviews
+  `;
+  const source = `
+    FROM audit_logs
+    WHERE action NOT IN ('LOGIN_FAILED', 'LOGIN_BLOCKED')
+      AND date(created_at, '+8 hours') >= date('now', '+8 hours', ?)
+  `;
+  const since = `-${days - 1} days`; // today counts as one day
+
+  response.json({
+    success: true,
+    totals: db.prepare(`SELECT ${columns} ${source}`).get(since),
+    daily: db
+      .prepare(`
+        SELECT date(created_at, '+8 hours') AS day, ${columns}
+        ${source}
+        GROUP BY day
+        ORDER BY day DESC
+      `)
+      .all(since),
+  });
+});
 app.listen(PORT, () => {
   console.log(`PantunLingo backend running at http://localhost:${PORT}`);
   console.log(`Database file: ${databasePath}`);
